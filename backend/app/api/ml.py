@@ -5,6 +5,7 @@ Explicitly gates unavailable equipment types (Electric Motor, Pump).
 """
 
 import io
+from datetime import datetime
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from typing import Optional, List, Dict, Any
@@ -16,7 +17,8 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.equipment import Equipment as EquipmentModel
 from app.models.sensor import SensorReading as SensorModel
-from app.services.ml_inference import ml_registry, ml_service
+from app.api.predictions import _generate_fault_breakdown, _compute_rul_from_health
+from app.services.ml_inference import ml_registry, ml_service, _classify_health_status
 
 router = APIRouter(prefix="/api/ml", tags=["ml"])
 
@@ -405,6 +407,90 @@ async def predict_csv(
 
     ignored_columns_present = [col for col in df.columns if col not in REQUIRED_CSV_COLUMNS]
 
+    # Build Monitored-Asset-compatible Prediction & Alerts summary
+    avg_xgb_prob = round(sum(r["signals"]["xgboost"]["probability"] for r in batch_results) / row_count, 4)
+    avg_xgb_risk = round(sum(r["signals"]["xgboost"]["riskScore"] for r in batch_results) / row_count, 1)
+    avg_lstm_prob = round(sum(r["signals"]["lstm"]["probability"] for r in batch_results) / row_count, 4)
+
+    xgb_thresh = float(batch_results[0]["signals"]["xgboost"]["threshold"])
+    iso_thresh = float(batch_results[0]["signals"]["isolationForest"]["threshold"])
+    lstm_thresh = float(batch_results[0]["signals"]["lstm"]["threshold"])
+
+    agg_signals = {
+        "xgboost": {
+            "probability": avg_xgb_prob,
+            "riskScore": avg_xgb_risk,
+            "threshold": xgb_thresh,
+            "triggered": bool(any(r["signals"]["xgboost"]["triggered"] for r in batch_results)),
+        },
+        "isolationForest": {
+            "anomalyRisk": avg_anomaly_risk,
+            "threshold": iso_thresh,
+            "triggered": bool(any(r["signals"]["isolationForest"]["triggered"] for r in batch_results)),
+        },
+        "lstm": {
+            "probability": avg_lstm_prob,
+            "threshold": lstm_thresh,
+            "triggered": bool(any(r["signals"]["lstm"]["triggered"] for r in batch_results)),
+        },
+    }
+
+    first_meta = batch_results[0].get("modelMetadata", {})
+    accuracy = float(first_meta.get("accuracy", 0.95))
+    faults = _generate_fault_breakdown(norm_type, {"signals": agg_signals})
+    rul = _compute_rul_from_health("CSV-DATASET", avg_health_score, accuracy)
+    agg_health_status = _classify_health_status(avg_health_score)
+    decision_summary = (
+        f"{predicted_failures} of {row_count} rows triggered failure gating ({round((predicted_failures / row_count) * 100.0, 2)}%)"
+        if predicted_failures > 0
+        else f"Normal Operating Boundary across all {row_count} rows"
+    )
+
+    instrument_prediction = {
+        "equipmentId": "CSV-DATASET",
+        "timestamp": datetime.utcnow().isoformat(),
+        "anomalyScore": round(avg_anomaly_risk / 100.0, 3),
+        "riskScore": round(100.0 - avg_health_score, 1),
+        "predictionConfidence": round(accuracy, 2),
+        "faultPredictions": [f.model_dump() for f in faults],
+        "rul": rul.model_dump(),
+        "isRealModel": True,
+        "modelArtifact": f"{norm_type} model artifact ({uploaded_filename})",
+        "healthScore": avg_health_score,
+        "healthStatus": agg_health_status,
+        "decisionRule": decision_summary,
+        "signals": agg_signals,
+        "formula": batch_results[0].get("formula"),
+        "available": True,
+    }
+
+    # Derive active alerts for rows where the model predicted a failure (up to 10 most severe)
+    failure_rows = [
+        (idx + 1, batch_results[idx], model_input_df.iloc[idx])
+        for idx in range(row_count)
+        if batch_results[idx]["predictedFailure"] == 1
+    ]
+    failure_rows.sort(key=lambda item: item[1]["healthScore"])
+    generated_alerts = []
+    now_iso = datetime.utcnow().isoformat()
+    for row_num, res, src_row in failure_rows[:10]:
+        sev = "critical" if res["healthScore"] < 50.0 or res["probability"] >= 0.7 else "warning"
+        vib_val = _safe_float_or_none(src_row["vibration_rms"], 2)
+        ts_str = str(df["timestamp"].iloc[row_num - 1]) if has_timestamp and pd.notna(df["timestamp"].iloc[row_num - 1]) else now_iso
+        generated_alerts.append({
+            "id": f"csv-row-{row_num}",
+            "equipmentId": "CSV-DATASET",
+            "equipmentName": uploaded_filename,
+            "severity": sev,
+            "status": "active",
+            "title": f"Row #{row_num}: Failure Gating Triggered ({res['healthStatus']})",
+            "message": f"{res['decisionRule']} · Health {res['healthScore']}% · Prob {round(res['probability'] * 100, 1)}% · Mode: {str(src_row['operating_mode']).strip() or 'missing'}",
+            "parameterKey": "vibration_rms" if vib_val is not None else None,
+            "parameterValue": vib_val,
+            "threshold": 4.0 if vib_val is not None else None,
+            "triggeredAt": ts_str,
+        })
+
     return {
         "filename": uploaded_filename,
         "equipmentType": norm_type,
@@ -424,6 +510,8 @@ async def predict_csv(
                 {"mode": k, **v} for k, v in mode_stats.items()
             ],
         },
+        "prediction": instrument_prediction,
+        "alerts": generated_alerts,
         "ignoredColumns": ignored_columns_present,
         "predictions": capped_rows,
     }
