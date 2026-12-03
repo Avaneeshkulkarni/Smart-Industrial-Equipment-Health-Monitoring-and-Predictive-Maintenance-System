@@ -15,8 +15,6 @@ from typing import Dict, Any
 
 from app.database import SessionLocal
 from app.models.sensor import SensorReading as SensorReadingModel
-from app.models.equipment import Equipment as EquipmentModel
-from app.services.ml_inference import ml_registry
 
 # Initial physical state baselines for the 9 active equipment
 EQUIPMENT_PROFILES: Dict[str, Dict[str, Any]] = {

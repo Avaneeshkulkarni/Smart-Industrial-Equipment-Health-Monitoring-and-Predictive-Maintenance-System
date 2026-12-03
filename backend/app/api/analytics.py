@@ -17,7 +17,6 @@ from app.schemas.analytics import (
     HealthDistributionPointSchema,
 )
 
-from app.services.ml_inference import ml_registry
 from app.api.equipment import _get_live_health_for_equipment
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])

@@ -54,22 +54,6 @@ export interface MLPredictionResponse {
   normalizedType?: string;
 }
 
-export interface MLModelStatusItem {
-  available: boolean;
-  status: 'ready' | 'blocked' | 'unavailable';
-  modelType?: string;
-  description?: string;
-  reason?: string;
-}
-
-export async function fetchMLStatus(): Promise<{ models: Record<string, MLModelStatusItem> }> {
-  const res = await fetch(`${API}/ml/status`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch ML status: ${res.status}`);
-  }
-  return res.json();
-}
-
 export async function runEquipmentInference(
   equipmentType: string,
   telemetry: MLTelemetryInput
@@ -81,26 +65,6 @@ export async function runEquipmentInference(
   });
   if (!res.ok) {
     throw new Error(`ML inference failed: ${res.status} ${res.statusText}`);
-  }
-  return res.json();
-}
-
-export async function runRoboticArmInference(telemetry: MLTelemetryInput): Promise<MLPredictionResponse> {
-  return runEquipmentInference('robotic_arm', telemetry);
-}
-
-export async function fetchModelMetadata(equipmentType: string = 'robotic_arm'): Promise<{ loaded: boolean; metadata: any }> {
-  const res = await fetch(`${API}/ml/${equipmentType}/metadata`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch ML metadata: ${res.status}`);
-  }
-  return res.json();
-}
-
-export async function fetchEquipmentMLInference(equipmentId: string): Promise<MLPredictionResponse> {
-  const res = await fetch(`${API}/ml/equipment/${equipmentId}/inference`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch live ML inference: ${res.status}`);
   }
   return res.json();
 }

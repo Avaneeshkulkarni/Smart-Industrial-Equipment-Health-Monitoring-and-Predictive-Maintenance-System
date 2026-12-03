@@ -3,8 +3,8 @@ Equipment & Plant SQLAlchemy models.
 Mirrors the frontend's Equipment and Plant TypeScript interfaces.
 """
 
-from sqlalchemy import Column, String, Float, Integer, DateTime, JSON, Enum as SAEnum
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy import Column, String, Float, Integer, JSON
+from sqlalchemy.dialects.postgresql import ARRAY
 from app.database import Base
 
 

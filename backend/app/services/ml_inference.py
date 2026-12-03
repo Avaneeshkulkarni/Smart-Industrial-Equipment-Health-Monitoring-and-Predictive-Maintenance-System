@@ -970,7 +970,6 @@ class ModelRegistry:
         }
 
 
-# Global registry and legacy compatibility singleton
+# Global registry singleton
 ml_registry = ModelRegistry()
-ml_service = ml_registry.get_service("cnc_machine")
 

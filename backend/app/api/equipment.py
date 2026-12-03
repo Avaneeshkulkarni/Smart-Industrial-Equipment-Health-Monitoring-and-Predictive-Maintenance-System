@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 from typing import Optional
 
 from app.database import get_db
-from app.models.equipment import Equipment as EquipmentModel, Plant as PlantModel
+from app.models.equipment import Equipment as EquipmentModel
 from app.models.sensor import SensorReading as SensorReadingModel
-from app.schemas.equipment import EquipmentSchema, PlantSchema
+from app.schemas.equipment import EquipmentSchema
 from app.services.ml_inference import ml_registry
 
 router = APIRouter(prefix="/api/equipment", tags=["equipment"])

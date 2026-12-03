@@ -18,7 +18,7 @@ from app.database import get_db
 from app.models.equipment import Equipment as EquipmentModel
 from app.models.sensor import SensorReading as SensorModel
 from app.api.predictions import _generate_fault_breakdown, _compute_rul_from_health
-from app.services.ml_inference import ml_registry, ml_service, _classify_health_status
+from app.services.ml_inference import ml_registry, _classify_health_status
 
 router = APIRouter(prefix="/api/ml", tags=["ml"])
 
@@ -32,12 +32,6 @@ REQUIRED_CSV_COLUMNS = [
     "hours_since_maintenance",
     "operating_mode",
 ]
-EXTRA_IGNORED_COLUMNS = {
-    "timestamp",
-    "machine_type",
-    "failure_within_24h",
-    "failure_type",
-}
 MAX_CSV_RESPONSE_ROWS = 500
 
 

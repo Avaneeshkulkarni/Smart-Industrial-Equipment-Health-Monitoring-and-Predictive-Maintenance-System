@@ -3,7 +3,7 @@ Alert SQLAlchemy model.
 Mirrors the frontend's Alert TypeScript interface.
 """
 
-from sqlalchemy import Column, String, Float, Integer
+from sqlalchemy import Column, String, Float
 from app.database import Base
 
 

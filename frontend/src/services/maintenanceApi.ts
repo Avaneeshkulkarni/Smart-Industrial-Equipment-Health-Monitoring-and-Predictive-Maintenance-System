@@ -1,4 +1,4 @@
-import type { WorkOrder, MaintenanceRecommendation, MaintenanceRecord, WorkOrderStatus } from '../types';
+import type { WorkOrder, MaintenanceRecommendation, MaintenanceRecord } from '../types';
 
 const API = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api';
 
@@ -21,9 +21,4 @@ export async function fetchMaintenanceHistory(equipmentId?: string): Promise<Mai
   const res = await fetch(`${API}/maintenance/history${params}`);
   if (!res.ok) throw new Error(`Failed to fetch maintenance history: ${res.status}`);
   return res.json();
-}
-
-export async function updateWorkOrderStatus(_id: string, _status: WorkOrderStatus): Promise<void> {
-  // TODO: PATCH /api/maintenance/work-orders/:id — not yet implemented on backend
-  // For now, this is a no-op; the workOrderStore handles local state
 }

@@ -6,7 +6,7 @@ to match the nested shape the frontend expects.
 """
 
 from sqlalchemy import Column, String, Float, Integer, JSON
-from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+from sqlalchemy.dialects.postgresql import JSONB
 from app.database import Base
 
 

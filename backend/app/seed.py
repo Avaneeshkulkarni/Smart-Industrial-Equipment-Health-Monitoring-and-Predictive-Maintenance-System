@@ -7,7 +7,6 @@ Usage:
     python -m app.seed
 """
 
-import math
 import random
 from datetime import datetime, timedelta
 

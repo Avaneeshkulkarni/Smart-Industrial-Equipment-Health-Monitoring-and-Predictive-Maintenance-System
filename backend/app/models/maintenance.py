@@ -3,7 +3,7 @@ Maintenance SQLAlchemy models: MaintenanceRecommendation, WorkOrder, Maintenance
 Mirrors the frontend TypeScript interfaces.
 """
 
-from sqlalchemy import Column, String, Float, Integer, JSON
+from sqlalchemy import Column, String, Float, JSON
 from sqlalchemy.dialects.postgresql import ARRAY
 from app.database import Base
 

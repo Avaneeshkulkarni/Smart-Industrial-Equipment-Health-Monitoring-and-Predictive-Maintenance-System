@@ -31,8 +31,3 @@ export async function fetchEquipmentTypeMetrics(): Promise<EquipmentTypeMetric[]
   const data = await fetchAnalyticsPayload();
   return data.typeMetrics;
 }
-
-export async function fetchHealthDistribution(): Promise<HealthDistributionPoint[]> {
-  const data = await fetchAnalyticsPayload();
-  return data.healthDistribution;
-}

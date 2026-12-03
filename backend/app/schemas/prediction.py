@@ -3,7 +3,7 @@ Pydantic schemas for Prediction, FaultPrediction, RULPrediction.
 Enhanced to carry genuine multi-signal machine learning outputs.
 """
 
-from typing import Optional, Any, Dict, List
+from typing import Optional, Any, Dict
 from pydantic import BaseModel, ConfigDict
 
 
