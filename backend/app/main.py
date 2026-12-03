@@ -7,8 +7,9 @@ variable (comma-separated). Defaults to localhost:5173 for local dev.
 
 import os
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
+from typing import Optional
 
 from app.api.equipment import router as equipment_router
 from app.api.sensors import router as sensors_router
@@ -16,7 +17,7 @@ from app.api.alerts import router as alerts_router
 from app.api.predictions import router as predictions_router
 from app.api.maintenance import router as maintenance_router
 from app.api.analytics import router as analytics_router
-from app.api.ml import router as ml_router
+from app.api.ml import router as ml_router, predict_csv as ml_predict_csv
 
 from app.services.telemetry_streamer import start_telemetry_streamer, stop_telemetry_streamer
 
@@ -66,3 +67,33 @@ def root():
 @app.get("/api/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.post(
+    "/predict-csv",
+    tags=["ml"],
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "file": {"type": "string", "format": "binary"},
+                            "equipment_type": {"type": "string", "default": "pump"},
+                        },
+                        "required": ["file"],
+                    }
+                }
+            },
+        }
+    },
+)
+async def predict_csv_root(
+    request: Request,
+    equipment_type: Optional[str] = Query(default=None, description="Target model: pump, cnc_machine, or compressor"),
+    filename: Optional[str] = Query(default=None),
+):
+    """Root alias for POST /api/ml/predict-csv."""
+    return await ml_predict_csv(request=request, equipment_type=equipment_type, filename=filename)

@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Activity, AlertTriangle, CheckCircle, XCircle,
   TrendingUp, ArrowRight, RefreshCw, Cpu, ShieldCheck,
-  Radio, Layers
+  Radio, Layers, Upload
 } from 'lucide-react';
 import { fetchEquipment } from '../services/equipmentApi';
 import { fetchAnalyticsSummary, fetchEquipmentTypeMetrics } from '../services/analyticsApi';
@@ -88,12 +88,20 @@ export function Dashboard(): React.ReactElement {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 self-stretch lg:self-auto justify-end border-t lg:border-t-0 pt-3 lg:pt-0 border-slate-800">
+          <div className="flex items-center gap-3 self-stretch lg:self-auto justify-end border-t lg:border-t-0 pt-3 lg:pt-0 border-slate-800 flex-wrap">
             <div className="flex items-center gap-2 text-xs text-slate-400 px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800">
               <ShieldCheck size={14} className="text-emerald-400" />
               <span>Active Models:</span>
               <span className="font-mono font-bold text-slate-200">3 Trained Suites</span>
             </div>
+            <Link
+              to="/upload-dataset"
+              className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 transition-all"
+              aria-label="Upload custom CSV dataset"
+            >
+              <Upload size={13} />
+              Upload Custom CSV
+            </Link>
             <button
               onClick={() => refetch()}
               className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 transition-all cursor-pointer"

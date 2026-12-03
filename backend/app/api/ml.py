@@ -4,8 +4,12 @@ Supports real ML inference for Robotic Arm, CNC Machine, and Compressor.
 Explicitly gates unavailable equipment types (Electric Motor, Pump).
 """
 
+import io
+from email.parser import BytesParser
+from email.policy import default as email_default_policy
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, HTTPException, Depends
+import pandas as pd
+from fastapi import APIRouter, HTTPException, Depends, Request, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -15,6 +19,24 @@ from app.models.sensor import SensorReading as SensorModel
 from app.services.ml_inference import ml_registry, ml_service
 
 router = APIRouter(prefix="/api/ml", tags=["ml"])
+
+REQUIRED_CSV_COLUMNS = [
+    "vibration_rms",
+    "temperature_motor",
+    "current_phase_avg",
+    "pressure_level",
+    "rpm",
+    "ambient_temp",
+    "hours_since_maintenance",
+    "operating_mode",
+]
+EXTRA_IGNORED_COLUMNS = {
+    "timestamp",
+    "machine_type",
+    "failure_within_24h",
+    "failure_type",
+}
+MAX_CSV_RESPONSE_ROWS = 500
 
 
 class EquipmentTelemetryInput(BaseModel):
@@ -170,3 +192,238 @@ def get_equipment_live_inference(equipment_id: str, db: Session = Depends(get_db
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Inference error: {str(e)}")
+
+
+def _extract_csv_upload(content_type: str, body: bytes, query_filename: Optional[str]) -> tuple[str, bytes, Optional[str]]:
+    """Extracts uploaded filename, bytes, and optional equipment_type from multipart/form-data or raw CSV."""
+    ct_lower = (content_type or "").lower()
+    if "multipart/form-data" in ct_lower:
+        header_bytes = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1")
+        msg = BytesParser(policy=email_default_policy).parsebytes(header_bytes + body)
+        if not msg.is_multipart():
+            raise HTTPException(status_code=400, detail="Malformed multipart/form-data request.")
+
+        file_bytes: Optional[bytes] = None
+        filename: str = ""
+        form_equipment_type: Optional[str] = None
+
+        for part in msg.iter_parts():
+            field_name = part.get_param("name", header="content-disposition")
+            part_filename = part.get_filename()
+            payload = part.get_payload(decode=True)
+            if payload is None:
+                raw_payload = part.get_payload()
+                payload = raw_payload.encode("utf-8") if isinstance(raw_payload, str) else b""
+
+            if field_name == "file" or (part_filename and file_bytes is None):
+                file_bytes = payload
+                filename = part_filename or ""
+            elif field_name == "equipment_type":
+                form_equipment_type = payload.decode("utf-8", errors="ignore").strip() or None
+
+        if file_bytes is None:
+            raise HTTPException(status_code=400, detail="No CSV file field ('file') found in upload.")
+        return filename, file_bytes, form_equipment_type
+
+    if "text/csv" in ct_lower or "application/csv" in ct_lower or "application/vnd.ms-excel" in ct_lower:
+        return query_filename or "dataset.csv", body, None
+
+    raise HTTPException(
+        status_code=400,
+        detail="Unsupported Content-Type. Please upload a .csv file using multipart/form-data.",
+    )
+
+
+def _safe_float_or_none(value: Any, decimals: int = 3) -> Optional[float]:
+    try:
+        if pd.isna(value):
+            return None
+        return round(float(value), decimals)
+    except (TypeError, ValueError):
+        return None
+
+
+@router.post(
+    "/predict-csv",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "file": {"type": "string", "format": "binary"},
+                            "equipment_type": {"type": "string", "default": "pump"},
+                        },
+                        "required": ["file"],
+                    }
+                }
+            },
+        }
+    },
+)
+async def predict_csv(
+    request: Request,
+    equipment_type: Optional[str] = Query(default=None, description="Target model: pump, cnc_machine, or compressor"),
+    filename: Optional[str] = Query(default=None),
+):
+    """
+    Accepts a .csv file upload, validates required sensor columns, ignores extra columns,
+    reuses the trained model's preprocessing (imputation + operating_mode encoding),
+    and returns batch predictions capped at 500 rows.
+    """
+    body = await request.body()
+    content_type = request.headers.get("content-type", "")
+    uploaded_filename, file_bytes, form_equipment_type = _extract_csv_upload(
+        content_type, body, filename or request.headers.get("x-filename")
+    )
+
+    if not uploaded_filename.lower().endswith(".csv"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid file '{uploaded_filename or 'unknown'}'. Only .csv files are accepted.",
+        )
+
+    if not file_bytes or not file_bytes.strip():
+        raise HTTPException(status_code=400, detail="Uploaded CSV file is empty.")
+
+    try:
+        df = pd.read_csv(io.BytesIO(file_bytes), encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            df = pd.read_csv(io.BytesIO(file_bytes), encoding="latin-1")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Unable to parse CSV file: {str(exc)}")
+    except pd.errors.EmptyDataError:
+        raise HTTPException(status_code=400, detail="Uploaded CSV file contains no data.")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Unable to parse CSV file: {str(exc)}")
+
+    df.columns = [str(col).strip() for col in df.columns]
+    if df.empty:
+        raise HTTPException(status_code=400, detail="Uploaded CSV file contains 0 data rows.")
+
+    missing_columns = [col for col in REQUIRED_CSV_COLUMNS if col not in df.columns]
+    if missing_columns:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Missing required columns: {', '.join(missing_columns)}",
+        )
+
+    selected_type = equipment_type or form_equipment_type or "pump"
+    norm_type = ml_registry.normalize_type(selected_type)
+    if not ml_registry.is_available(norm_type):
+        raise HTTPException(
+            status_code=404,
+            detail=f"No real ML model is available for equipment type '{selected_type}'.",
+        )
+
+    # Strictly isolate only the required model input columns; extra columns
+    # (timestamp, machine_type, failure_within_24h, failure_type, etc.) are never fed to the model.
+    model_input_df = df[REQUIRED_CSV_COLUMNS].copy()
+
+    # Check that numeric columns are not completely unparseable non-numeric text when non-empty
+    numeric_cols = [c for c in REQUIRED_CSV_COLUMNS if c != "operating_mode"]
+    for col in numeric_cols:
+        non_empty_mask = model_input_df[col].notna() & (model_input_df[col].astype(str).str.strip() != "")
+        coerced = pd.to_numeric(model_input_df[col], errors="coerce")
+        invalid_mask = non_empty_mask & coerced.isna()
+        if invalid_mask.any():
+            bad_examples = model_input_df.loc[invalid_mask, col].astype(str).head(3).tolist()
+            raise HTTPException(
+                status_code=400,
+                detail=f"Column '{col}' contains non-numeric values (e.g., {', '.join(bad_examples)}).",
+            )
+
+    try:
+        batch_results = ml_registry.predict_batch(norm_type, model_input_df)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Batch inference error: {str(exc)}")
+
+    row_count = len(batch_results)
+    predicted_failures = sum(1 for r in batch_results if r["predictedFailure"] == 1)
+    normal_count = row_count - predicted_failures
+    avg_health_score = round(sum(r["healthScore"] for r in batch_results) / row_count, 1)
+    avg_probability = round(sum(r["probability"] for r in batch_results) / row_count, 4)
+    avg_anomaly_risk = round(
+        sum(r["signals"]["isolationForest"]["anomalyRisk"] for r in batch_results) / row_count, 1
+    )
+
+    health_status_counts: Dict[str, int] = {
+        "Healthy": 0,
+        "Warning": 0,
+        "Degrading": 0,
+        "Critical": 0,
+    }
+    for r in batch_results:
+        status_key = r["healthStatus"]
+        health_status_counts[status_key] = health_status_counts.get(status_key, 0) + 1
+
+    mode_stats: Dict[str, Dict[str, int]] = {}
+    raw_modes = model_input_df["operating_mode"].fillna("missing").astype(str).str.strip().str.lower()
+    for mode_val, res in zip(raw_modes, batch_results):
+        key = mode_val if mode_val else "missing"
+        if key not in mode_stats:
+            mode_stats[key] = {"total": 0, "failures": 0, "normal": 0}
+        mode_stats[key]["total"] += 1
+        if res["predictedFailure"] == 1:
+            mode_stats[key]["failures"] += 1
+        else:
+            mode_stats[key]["normal"] += 1
+
+    has_timestamp = "timestamp" in df.columns
+    capped_rows = []
+    for idx in range(min(row_count, MAX_CSV_RESPONSE_ROWS)):
+        res = batch_results[idx]
+        src_row = model_input_df.iloc[idx]
+        mode_str = str(src_row["operating_mode"]).strip() if pd.notna(src_row["operating_mode"]) else ""
+        row_payload: Dict[str, Any] = {
+            "rowIndex": idx + 1,
+            "predictedFailure": res["predictedFailure"],
+            "probability": res["probability"],
+            "healthScore": res["healthScore"],
+            "healthStatus": res["healthStatus"],
+            "decisionRule": res["decisionRule"],
+            "anomalyWarning": res["anomalyWarning"],
+            "temporalWarning": res["temporalWarning"],
+            "signals": res["signals"],
+            "operatingMode": mode_str or "missing",
+            "sensors": {
+                "vibration_rms": _safe_float_or_none(src_row["vibration_rms"], 3),
+                "temperature_motor": _safe_float_or_none(src_row["temperature_motor"], 2),
+                "current_phase_avg": _safe_float_or_none(src_row["current_phase_avg"], 2),
+                "pressure_level": _safe_float_or_none(src_row["pressure_level"], 3),
+                "rpm": _safe_float_or_none(src_row["rpm"], 1),
+                "ambient_temp": _safe_float_or_none(src_row["ambient_temp"], 2),
+                "hours_since_maintenance": _safe_float_or_none(src_row["hours_since_maintenance"], 1),
+            },
+        }
+        if has_timestamp and pd.notna(df["timestamp"].iloc[idx]):
+            row_payload["timestamp"] = str(df["timestamp"].iloc[idx])
+        capped_rows.append(row_payload)
+
+    ignored_columns_present = [col for col in df.columns if col not in REQUIRED_CSV_COLUMNS]
+
+    return {
+        "filename": uploaded_filename,
+        "equipmentType": norm_type,
+        "rowCount": row_count,
+        "returnedRows": len(capped_rows),
+        "truncated": row_count > MAX_CSV_RESPONSE_ROWS,
+        "maxRowsCap": MAX_CSV_RESPONSE_ROWS,
+        "predictedFailures": predicted_failures,
+        "normalCount": normal_count,
+        "failureRate": round((predicted_failures / row_count) * 100.0, 2),
+        "summary": {
+            "avgHealthScore": avg_health_score,
+            "avgProbability": avg_probability,
+            "avgAnomalyRisk": avg_anomaly_risk,
+            "healthStatusCounts": health_status_counts,
+            "operatingModeBreakdown": [
+                {"mode": k, **v} for k, v in mode_stats.items()
+            ],
+        },
+        "ignoredColumns": ignored_columns_present,
+        "predictions": capped_rows,
+    }

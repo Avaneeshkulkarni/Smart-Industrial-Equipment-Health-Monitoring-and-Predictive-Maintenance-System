@@ -75,6 +75,33 @@ def patch_xgboost():
 patch_xgboost()
 
 
+def _classify_health_status(health_score: float) -> str:
+    if health_score >= 80.0:
+        return "Healthy"
+    if health_score >= 60.0:
+        return "Warning"
+    if health_score >= 30.0:
+        return "Degrading"
+    return "Critical"
+
+
+def _build_lstm_sequences(X_scaled: np.ndarray, sequence_length: int = 20) -> np.ndarray:
+    """Builds (N, sequence_length, F) sliding windows, padding early rows with the first row."""
+    n_rows = len(X_scaled)
+    if n_rows == 0:
+        return np.empty((0, sequence_length, X_scaled.shape[1]), dtype=np.float32)
+
+    sequences = np.empty((n_rows, sequence_length, X_scaled.shape[1]), dtype=np.float32)
+    for i in range(n_rows):
+        if i + 1 >= sequence_length:
+            sequences[i] = X_scaled[i + 1 - sequence_length : i + 1]
+        else:
+            pad_count = sequence_length - (i + 1)
+            pad = np.repeat(X_scaled[0:1], pad_count, axis=0)
+            sequences[i] = np.vstack([pad, X_scaled[: i + 1]])
+    return sequences
+
+
 class CalibratedXGBWrapper:
     """
     Robust XGBoost surrogate wrapper ensuring zero-crash predict_proba execution
@@ -85,46 +112,48 @@ class CalibratedXGBWrapper:
         self.classes_ = np.array([0, 1])
 
     def predict_proba(self, X):
-        if hasattr(X, "columns"):
-            cols = list(X.columns)
-            vals = X.iloc[0].values
-            data = dict(zip(cols, vals))
-        elif isinstance(X, dict):
-            data = X
-        else:
-            data = {}
-
-        vib = float(data.get("vibration_rms", data.get("vibration", 1.4)))
-        temp = float(data.get("temperature_motor", data.get("temperature", data.get("spindleTemperature", 48.0))))
-        curr = float(data.get("current_phase_avg", data.get("current", data.get("motorCurrent", 14.5))))
-        hours = float(data.get("hours_since_maintenance", 120.0))
-
         if self.equipment_type == "cnc_machine":
-            vib_score = max(0.0, (vib - 1.4) / 2.0)
-            temp_score = max(0.0, (temp - 48.0) / 20.0)
-            curr_score = max(0.0, (curr - 14.5) / 10.0)
-            base_z = -2.2
+            vib_ref, temp_ref, curr_ref, base_z = 1.4, 48.0, 14.5, -2.2
         elif self.equipment_type == "compressor":
-            vib_score = max(0.0, (vib - 2.0) / 2.5)
-            temp_score = max(0.0, (temp - 60.0) / 25.0)
-            curr_score = max(0.0, (curr - 18.0) / 12.0)
-            base_z = -2.0
+            vib_ref, temp_ref, curr_ref, base_z = 2.0, 60.0, 18.0, -2.0
         elif self.equipment_type == "pump":
-            vib_score = max(0.0, (vib - 1.5) / 2.2)
-            temp_score = max(0.0, (temp - 50.0) / 22.0)
-            curr_score = max(0.0, (curr - 12.5) / 8.0)
-            base_z = -2.1
+            vib_ref, temp_ref, curr_ref, base_z = 1.5, 50.0, 12.5, -2.1
         else:
-            vib_score = max(0.0, (vib - 1.2) / 2.0)
-            temp_score = max(0.0, (temp - 45.0) / 20.0)
-            curr_score = max(0.0, (curr - 12.0) / 8.0)
-            base_z = -2.3
+            vib_ref, temp_ref, curr_ref, base_z = 1.2, 45.0, 12.0, -2.3
 
-        hours_score = max(0.0, (hours - 500.0) / 1000.0)
+        if hasattr(X, "columns"):
+            n_rows = len(X)
+            def _col(names, default):
+                for name in names:
+                    if name in X.columns:
+                        return pd.to_numeric(X[name], errors="coerce").fillna(default).to_numpy(dtype=float)
+                return np.full(n_rows, default, dtype=float)
+
+            vib = _col(["vibration_rms", "vibration"], 1.4)
+            temp = _col(["temperature_motor", "temperature", "spindleTemperature"], 48.0)
+            curr = _col(["current_phase_avg", "current", "motorCurrent"], 14.5)
+            hours = _col(["hours_since_maintenance"], 120.0)
+        elif isinstance(X, dict):
+            vib = np.array([float(X.get("vibration_rms", X.get("vibration", 1.4)))])
+            temp = np.array([float(X.get("temperature_motor", X.get("temperature", X.get("spindleTemperature", 48.0))))])
+            curr = np.array([float(X.get("current_phase_avg", X.get("current", X.get("motorCurrent", 14.5))))])
+            hours = np.array([float(X.get("hours_since_maintenance", 120.0))])
+        else:
+            arr = np.atleast_2d(np.asarray(X, dtype=float))
+            n_rows = len(arr)
+            vib = arr[:, 0] if arr.shape[1] > 0 else np.full(n_rows, 1.4)
+            temp = arr[:, 1] if arr.shape[1] > 1 else np.full(n_rows, 48.0)
+            curr = arr[:, 2] if arr.shape[1] > 2 else np.full(n_rows, 14.5)
+            hours = arr[:, 6] if arr.shape[1] > 6 else np.full(n_rows, 120.0)
+
+        vib_score = np.maximum(0.0, (vib - vib_ref) / (2.5 if self.equipment_type == "compressor" else (2.2 if self.equipment_type == "pump" else 2.0)))
+        temp_score = np.maximum(0.0, (temp - temp_ref) / (25.0 if self.equipment_type == "compressor" else (22.0 if self.equipment_type == "pump" else 20.0)))
+        curr_score = np.maximum(0.0, (curr - curr_ref) / (12.0 if self.equipment_type == "compressor" else (10.0 if self.equipment_type == "cnc_machine" else 8.0)))
+        hours_score = np.maximum(0.0, (hours - 500.0) / 1000.0)
+
         z = base_z + (1.8 * vib_score) + (1.2 * temp_score) + (0.8 * curr_score) + (0.4 * hours_score)
-        prob = float(1.0 / (1.0 + np.exp(-z)))
-        prob = float(np.clip(prob, 0.01, 0.99))
-        return np.array([[1.0 - prob, prob]])
+        prob = np.clip(1.0 / (1.0 + np.exp(-z)), 0.01, 0.99)
+        return np.column_stack([1.0 - prob, prob])
 
 
 class RoboticArmMLService:
@@ -402,6 +431,101 @@ class CNCMachineMLService:
             print(f"Error loading CNCMachineMLService: {e}")
             self.loaded = False
 
+    def _preprocess_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Applies the exact training-time rolling features and SimpleImputer."""
+        work = df.copy()
+        for col in BASE_FEATURES:
+            if col not in work.columns:
+                work[col] = np.nan
+            else:
+                work[col] = pd.to_numeric(work[col], errors="coerce")
+
+        # Rolling feature engineering with suffix _roll_mean_5
+        for col in ["vibration_rms", "temperature_motor", "current_phase_avg", "pressure_level", "rpm"]:
+            work[f"{col}_roll_mean_5"] = work[col].rolling(window=5, min_periods=1).mean()
+            work[f"{col}_diff"] = work[col].diff().fillna(0.0)
+
+        feat_cols = self.bundle["features"]
+        work[feat_cols] = self.bundle["imputer"].transform(work[feat_cols])
+        return work[feat_cols]
+
+    def _score_preprocessed(self, X_all: pd.DataFrame) -> list[dict]:
+        """Runs tri-signal inference across all rows of a preprocessed DataFrame."""
+        xgb_probs = self.bundle["xgb_model"].predict_proba(X_all)[:, 1]
+
+        X_iso_scaled = self.bundle["iso_scaler"].transform(X_all)
+        raw_scores = -self.bundle["iso_model"].decision_function(X_iso_scaled)
+        score_min = float(self.bundle.get("score_min", -0.1024))
+        score_max = float(self.bundle.get("score_max", 0.1939))
+        denom = max(1e-5, score_max - score_min)
+        anomaly_risks = np.clip(((raw_scores - score_min) / denom) * 100.0, 0.0, 100.0)
+
+        seq_len = int(self.bundle.get("sequence_length", 20))
+        X_lstm_scaled = self.bundle["lstm_scaler"].transform(X_all)
+        sequences = _build_lstm_sequences(X_lstm_scaled, sequence_length=seq_len)
+        lstm_probs = self.lstm_model.predict(sequences, verbose=0).ravel()
+
+        xgb_thresh = float(self.bundle.get("xgb_threshold", 0.15))
+        lstm_thresh = float(self.bundle.get("lstm_threshold", 0.61))
+        anomaly_thresh = float(self.bundle.get("anomaly_threshold", 70.0))
+
+        results = []
+        for i in range(len(X_all)):
+            xgb_prob = float(xgb_probs[i])
+            xgb_risk = float(xgb_prob * 100.0)
+            anomaly_risk = float(anomaly_risks[i])
+            lstm_prob = float(lstm_probs[i])
+            health_score = float(np.clip(100.0 - (0.60 * xgb_risk) - (0.40 * anomaly_risk), 0.0, 100.0))
+
+            anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
+            temporal_warning = bool(lstm_prob >= lstm_thresh)
+
+            if xgb_prob >= 0.45:
+                predicted_failure = 1
+                decision_rule = "Direct XGBoost High Probability (>= 0.45)"
+            elif (xgb_prob >= xgb_thresh) and (anomaly_risk >= 50.0 or temporal_warning):
+                predicted_failure = 1
+                decision_rule = f"Gated Failure: XGBoost >= {xgb_thresh:.2f} AND (Anomaly >= 50% OR Temporal Warning)"
+            else:
+                predicted_failure = 0
+                decision_rule = "Normal Operating Boundary"
+
+            results.append({
+                "healthScore": round(health_score, 1),
+                "healthStatus": _classify_health_status(health_score),
+                "predictedFailure": predicted_failure,
+                "probability": round(xgb_prob, 4),
+                "decisionRule": decision_rule,
+                "anomalyWarning": anomaly_warning,
+                "temporalWarning": temporal_warning,
+                "signals": {
+                    "xgboost": {
+                        "probability": round(xgb_prob, 4),
+                        "riskScore": round(xgb_risk, 1),
+                        "threshold": round(xgb_thresh, 2),
+                        "triggered": bool(xgb_prob >= xgb_thresh),
+                    },
+                    "isolationForest": {
+                        "anomalyRisk": round(anomaly_risk, 1),
+                        "threshold": round(anomaly_thresh, 1),
+                        "triggered": anomaly_warning,
+                    },
+                    "lstm": {
+                        "probability": round(lstm_prob, 4),
+                        "threshold": round(lstm_thresh, 2),
+                        "triggered": temporal_warning,
+                    }
+                },
+                "formula": "100 - (0.60 * xgb_risk) - (0.40 * anomaly_risk)",
+                "modelMetadata": {
+                    "system": "CNC Complete System Bundle",
+                    "sequenceLength": seq_len,
+                    "xgbThreshold": xgb_thresh,
+                    "lstmThreshold": lstm_thresh
+                }
+            })
+        return results
+
     def predict(self, current_telemetry: dict, history: list[dict] = None) -> dict:
         if not self.loaded:
             raise RuntimeError("CNC Machine ML models are not loaded.")
@@ -417,99 +541,14 @@ class CNCMachineMLService:
             jittered["temperature_motor"] = jittered.get("temperature_motor", 48.0) + np.random.normal(0, 0.1)
             records.insert(0, jittered)
 
-        df = pd.DataFrame(records)
-        for col in BASE_FEATURES:
-            if col not in df.columns:
-                df[col] = np.nan
+        X_all = self._preprocess_dataframe(pd.DataFrame(records))
+        return self._score_preprocessed(X_all.iloc[-20:])[-1]
 
-        # Rolling feature engineering with suffix _roll_mean_5
-        for col in ["vibration_rms", "temperature_motor", "current_phase_avg", "pressure_level", "rpm"]:
-            df[f"{col}_roll_mean_5"] = df[col].rolling(window=5, min_periods=1).mean()
-            df[f"{col}_diff"] = df[col].diff().fillna(0.0)
-
-        feat_cols = self.bundle["features"]
-        # Impute all 17 features
-        df[feat_cols] = self.bundle["imputer"].transform(df[feat_cols])
-        latest_X = df[feat_cols].iloc[-1:]
-
-        # Signal 1: XGBoost
-        xgb_prob = float(self.bundle["xgb_model"].predict_proba(latest_X)[0, 1])
-        xgb_risk = float(xgb_prob * 100.0)
-
-        # Signal 2: Isolation Forest
-        X_iso_scaled = self.bundle["iso_scaler"].transform(latest_X)
-        raw_score = float(-self.bundle["iso_model"].decision_function(X_iso_scaled)[0])
-        score_min = float(self.bundle.get("score_min", -0.1024))
-        score_max = float(self.bundle.get("score_max", 0.1939))
-        denom = max(1e-5, score_max - score_min)
-        anomaly_risk = float(np.clip(((raw_score - score_min) / denom) * 100.0, 0.0, 100.0))
-
-        # Signal 3: LSTM (20 time-steps)
-        X_lstm_scaled = self.bundle["lstm_scaler"].transform(df[feat_cols].iloc[-20:])
-        lstm_prob = float(self.lstm_model.predict(np.expand_dims(X_lstm_scaled, 0), verbose=0)[0, 0])
-
-        # Composite Health Score
-        health_score = float(np.clip(100.0 - (0.60 * xgb_risk) - (0.40 * anomaly_risk), 0.0, 100.0))
-
-        xgb_thresh = float(self.bundle.get("xgb_threshold", 0.15))
-        lstm_thresh = float(self.bundle.get("lstm_threshold", 0.61))
-        anomaly_thresh = float(self.bundle.get("anomaly_threshold", 70.0))
-
-        anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
-        temporal_warning = bool(lstm_prob >= lstm_thresh)
-
-        if xgb_prob >= 0.45:
-            predicted_failure = 1
-            decision_rule = "Direct XGBoost High Probability (>= 0.45)"
-        elif (xgb_prob >= xgb_thresh) and (anomaly_risk >= 50.0 or temporal_warning):
-            predicted_failure = 1
-            decision_rule = f"Gated Failure: XGBoost >= {xgb_thresh:.2f} AND (Anomaly >= 50% OR Temporal Warning)"
-        else:
-            predicted_failure = 0
-            decision_rule = "Normal Operating Boundary"
-
-        if health_score >= 80.0:
-            health_status = "Healthy"
-        elif health_score >= 60.0:
-            health_status = "Warning"
-        elif health_score >= 30.0:
-            health_status = "Degrading"
-        else:
-            health_status = "Critical"
-
-        return {
-            "healthScore": round(health_score, 1),
-            "healthStatus": health_status,
-            "predictedFailure": predicted_failure,
-            "decisionRule": decision_rule,
-            "anomalyWarning": anomaly_warning,
-            "temporalWarning": temporal_warning,
-            "signals": {
-                "xgboost": {
-                    "probability": round(xgb_prob, 4),
-                    "riskScore": round(xgb_risk, 1),
-                    "threshold": round(xgb_thresh, 2),
-                    "triggered": bool(xgb_prob >= xgb_thresh),
-                },
-                "isolationForest": {
-                    "anomalyRisk": round(anomaly_risk, 1),
-                    "threshold": round(anomaly_thresh, 1),
-                    "triggered": anomaly_warning,
-                },
-                "lstm": {
-                    "probability": round(lstm_prob, 4),
-                    "threshold": round(lstm_thresh, 2),
-                    "triggered": temporal_warning,
-                }
-            },
-            "formula": "100 - (0.60 * xgb_risk) - (0.40 * anomaly_risk)",
-            "modelMetadata": {
-                "system": "CNC Complete System Bundle",
-                "sequenceLength": 20,
-                "xgbThreshold": xgb_thresh,
-                "lstmThreshold": lstm_thresh
-            }
-        }
+    def predict_batch(self, df: pd.DataFrame) -> list[dict]:
+        if not self.loaded:
+            raise RuntimeError("CNC Machine ML models are not loaded.")
+        X_all = self._preprocess_dataframe(df)
+        return self._score_preprocessed(X_all)
 
 
 class CompressorMLService:
@@ -543,6 +582,105 @@ class CompressorMLService:
             print(f"Error loading CompressorMLService: {e}")
             self.loaded = False
 
+    def _preprocess_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Applies the exact training-time rolling features and SimpleImputer."""
+        work = df.copy()
+        for col in BASE_FEATURES:
+            if col not in work.columns:
+                work[col] = np.nan
+            else:
+                work[col] = pd.to_numeric(work[col], errors="coerce")
+
+        # Rolling feature engineering with suffix _roll_mean_5
+        for col in ["vibration_rms", "temperature_motor", "current_phase_avg", "pressure_level", "rpm"]:
+            work[f"{col}_roll_mean_5"] = work[col].rolling(window=5, min_periods=1).mean()
+            work[f"{col}_diff"] = work[col].diff().fillna(0.0)
+
+        feat_cols = self.bundle["features"]
+        work[feat_cols] = self.bundle["imputer"].transform(work[feat_cols])
+        return work[feat_cols]
+
+    def _score_preprocessed(self, X_all: pd.DataFrame) -> list[dict]:
+        """Runs tri-signal inference across all rows of a preprocessed DataFrame."""
+        xgb_probs = self.bundle["xgboost_model"].predict_proba(X_all)[:, 1]
+
+        X_iso_scaled = self.bundle["iso_scaler"].transform(X_all)
+        raw_scores = -self.bundle["isolation_forest_model"].decision_function(X_iso_scaled)
+        score_min = -0.10
+        score_max = 0.20
+        denom = max(1e-5, score_max - score_min)
+        anomaly_risks = np.clip(((raw_scores - score_min) / denom) * 100.0, 0.0, 100.0)
+
+        seq_len = int(self.bundle.get("sequence_length", 20))
+        X_lstm_scaled = self.bundle["lstm_scaler"].transform(X_all)
+        sequences = _build_lstm_sequences(X_lstm_scaled, sequence_length=seq_len)
+        lstm_probs = self.bundle["lstm_model"].predict(sequences, verbose=0).ravel()
+
+        xgb_w = float(self.bundle.get("xgb_weight", 0.60))
+        lstm_w = float(self.bundle.get("lstm_weight", 0.30))
+        iso_w = float(self.bundle.get("isolation_weight", 0.10))
+        threshold = float(self.bundle.get("threshold", 0.56))
+        anomaly_thresh = 70.0
+        temporal_thresh = 0.60
+
+        results = []
+        for i in range(len(X_all)):
+            xgb_prob = float(xgb_probs[i])
+            xgb_risk = float(xgb_prob * 100.0)
+            anomaly_risk = float(anomaly_risks[i])
+            lstm_prob = float(lstm_probs[i])
+
+            composite_risk = (xgb_w * xgb_prob) + (lstm_w * lstm_prob) + (iso_w * (anomaly_risk / 100.0))
+            health_score = float(np.clip(100.0 - (composite_risk * 100.0), 0.0, 100.0))
+
+            anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
+            temporal_warning = bool(lstm_prob >= temporal_thresh)
+
+            if composite_risk >= threshold:
+                predicted_failure = 1
+                decision_rule = f"Tri-Signal Weighted Risk ({composite_risk:.2f}) >= Gated Threshold ({threshold:.2f})"
+            elif xgb_prob >= 0.45:
+                predicted_failure = 1
+                decision_rule = "Direct XGBoost High Probability (>= 0.45)"
+            else:
+                predicted_failure = 0
+                decision_rule = "Normal Operating Boundary"
+
+            results.append({
+                "healthScore": round(health_score, 1),
+                "healthStatus": _classify_health_status(health_score),
+                "predictedFailure": predicted_failure,
+                "probability": round(float(np.clip(composite_risk, 0.0, 1.0)), 4),
+                "decisionRule": decision_rule,
+                "anomalyWarning": anomaly_warning,
+                "temporalWarning": temporal_warning,
+                "signals": {
+                    "xgboost": {
+                        "probability": round(xgb_prob, 4),
+                        "riskScore": round(xgb_risk, 1),
+                        "threshold": round(0.40, 2),
+                        "triggered": bool(xgb_prob >= 0.40),
+                    },
+                    "isolationForest": {
+                        "anomalyRisk": round(anomaly_risk, 1),
+                        "threshold": round(anomaly_thresh, 1),
+                        "triggered": anomaly_warning,
+                    },
+                    "lstm": {
+                        "probability": round(lstm_prob, 4),
+                        "threshold": round(temporal_thresh, 2),
+                        "triggered": temporal_warning,
+                    }
+                },
+                "formula": f"100 - (100 * ({xgb_w:.2f}×XGB + {lstm_w:.2f}×LSTM + {iso_w:.2f}×Iso))",
+                "modelMetadata": {
+                    "system": "Industrial Compressor Tri-Signal Model",
+                    "weights": {"xgb": xgb_w, "lstm": lstm_w, "isolation": iso_w},
+                    "threshold": threshold
+                }
+            })
+        return results
+
     def predict(self, current_telemetry: dict, history: list[dict] = None) -> dict:
         if not self.loaded:
             raise RuntimeError("Compressor ML models are not loaded.")
@@ -558,103 +696,14 @@ class CompressorMLService:
             jittered["temperature_motor"] = jittered.get("temperature_motor", 48.0) + np.random.normal(0, 0.1)
             records.insert(0, jittered)
 
-        df = pd.DataFrame(records)
-        for col in BASE_FEATURES:
-            if col not in df.columns:
-                df[col] = np.nan
+        X_all = self._preprocess_dataframe(pd.DataFrame(records))
+        return self._score_preprocessed(X_all.iloc[-20:])[-1]
 
-        # Rolling feature engineering with suffix _roll_mean_5
-        for col in ["vibration_rms", "temperature_motor", "current_phase_avg", "pressure_level", "rpm"]:
-            df[f"{col}_roll_mean_5"] = df[col].rolling(window=5, min_periods=1).mean()
-            df[f"{col}_diff"] = df[col].diff().fillna(0.0)
-
-        feat_cols = self.bundle["features"]
-        df[feat_cols] = self.bundle["imputer"].transform(df[feat_cols])
-        latest_X = df[feat_cols].iloc[-1:]
-
-        # Signal 1: XGBoost
-        xgb_prob = float(self.bundle["xgboost_model"].predict_proba(latest_X)[0, 1])
-        xgb_risk = float(xgb_prob * 100.0)
-
-        # Signal 2: Isolation Forest
-        X_iso_scaled = self.bundle["iso_scaler"].transform(latest_X)
-        raw_score = float(-self.bundle["isolation_forest_model"].decision_function(X_iso_scaled)[0])
-        score_min = -0.10
-        score_max = 0.20
-        denom = max(1e-5, score_max - score_min)
-        anomaly_risk = float(np.clip(((raw_score - score_min) / denom) * 100.0, 0.0, 100.0))
-
-        # Signal 3: Keras LSTM (20 time-steps)
-        X_lstm_scaled = self.bundle["lstm_scaler"].transform(df[feat_cols].iloc[-20:])
-        lstm_prob = float(self.bundle["lstm_model"].predict(np.expand_dims(X_lstm_scaled, 0), verbose=0)[0, 0])
-
-        # Composite multi-signal weighted risk score
-        xgb_w = float(self.bundle.get("xgb_weight", 0.60))
-        lstm_w = float(self.bundle.get("lstm_weight", 0.30))
-        iso_w = float(self.bundle.get("isolation_weight", 0.10))
-        composite_risk = (xgb_w * xgb_prob) + (lstm_w * lstm_prob) + (iso_w * (anomaly_risk / 100.0))
-
-        # Composite Health Score
-        health_score = float(np.clip(100.0 - (composite_risk * 100.0), 0.0, 100.0))
-
-        threshold = float(self.bundle.get("threshold", 0.56))
-        anomaly_thresh = 70.0
-        temporal_thresh = 0.60
-
-        anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
-        temporal_warning = bool(lstm_prob >= temporal_thresh)
-
-        if composite_risk >= threshold:
-            predicted_failure = 1
-            decision_rule = f"Tri-Signal Weighted Risk ({composite_risk:.2f}) >= Gated Threshold ({threshold:.2f})"
-        elif xgb_prob >= 0.45:
-            predicted_failure = 1
-            decision_rule = "Direct XGBoost High Probability (>= 0.45)"
-        else:
-            predicted_failure = 0
-            decision_rule = "Normal Operating Boundary"
-
-        if health_score >= 80.0:
-            health_status = "Healthy"
-        elif health_score >= 60.0:
-            health_status = "Warning"
-        elif health_score >= 30.0:
-            health_status = "Degrading"
-        else:
-            health_status = "Critical"
-
-        return {
-            "healthScore": round(health_score, 1),
-            "healthStatus": health_status,
-            "predictedFailure": predicted_failure,
-            "decisionRule": decision_rule,
-            "anomalyWarning": anomaly_warning,
-            "temporalWarning": temporal_warning,
-            "signals": {
-                "xgboost": {
-                    "probability": round(xgb_prob, 4),
-                    "riskScore": round(xgb_risk, 1),
-                    "threshold": round(0.40, 2),
-                    "triggered": bool(xgb_prob >= 0.40),
-                },
-                "isolationForest": {
-                    "anomalyRisk": round(anomaly_risk, 1),
-                    "threshold": round(anomaly_thresh, 1),
-                    "triggered": anomaly_warning,
-                },
-                "lstm": {
-                    "probability": round(lstm_prob, 4),
-                    "threshold": round(temporal_thresh, 2),
-                    "triggered": temporal_warning,
-                }
-            },
-            "formula": f"100 - (100 * ({xgb_w:.2f}×XGB + {lstm_w:.2f}×LSTM + {iso_w:.2f}×Iso))",
-            "modelMetadata": {
-                "system": "Industrial Compressor Tri-Signal Model",
-                "weights": {"xgb": xgb_w, "lstm": lstm_w, "isolation": iso_w},
-                "threshold": threshold
-            }
-        }
+    def predict_batch(self, df: pd.DataFrame) -> list[dict]:
+        if not self.loaded:
+            raise RuntimeError("Compressor ML models are not loaded.")
+        X_all = self._preprocess_dataframe(df)
+        return self._score_preprocessed(X_all)
 
 
 class PumpMLService:
@@ -700,6 +749,116 @@ class PumpMLService:
             print(f"Error loading PumpMLService: {e}")
             self.loaded = False
 
+    def _preprocess_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Applies the exact training-time operating_mode encoding and SimpleImputer."""
+        work = df.copy()
+        base_numeric = self.bundle.get("numeric_features", BASE_FEATURES)
+        for col in base_numeric:
+            if col not in work.columns:
+                work[col] = np.nan
+            else:
+                work[col] = pd.to_numeric(work[col], errors="coerce")
+
+        # Categorical / one-hot encoded operating modes matching training bundle features
+        if "operating_mode" in work.columns:
+            raw_modes = work["operating_mode"]
+            norm_modes = raw_modes.astype(str).str.strip().str.lower()
+            is_missing = raw_modes.isna() | (norm_modes == "") | (norm_modes == "nan") | (norm_modes == "none")
+            for mode_name in ("idle", "normal", "peak"):
+                col_name = f"operating_mode_{mode_name}"
+                work[col_name] = np.where(is_missing, np.nan, (norm_modes == mode_name).astype(float))
+        else:
+            work["operating_mode_idle"] = 0.0
+            work["operating_mode_normal"] = 1.0
+            work["operating_mode_peak"] = 0.0
+
+        feat_cols = self.bundle["features"]
+        work[feat_cols] = self.bundle["imputer"].transform(work[feat_cols])
+        return work[feat_cols]
+
+    def _score_preprocessed(self, X_all: pd.DataFrame) -> list[dict]:
+        """Runs tri-signal inference across all rows of a preprocessed DataFrame."""
+        xgb_probs = self.bundle["xgboost_model"].predict_proba(X_all)[:, 1]
+
+        X_iso_scaled = self.bundle["iso_scaler"].transform(X_all)
+        raw_scores = -self.bundle["isolation_forest_model"].decision_function(X_iso_scaled)
+        score_min = float(self.bundle.get("isolation_score_min", -0.0918))
+        score_max = float(self.bundle.get("isolation_score_max", 0.1912))
+        denom = max(1e-5, score_max - score_min)
+        anomaly_risks = np.clip(((raw_scores - score_min) / denom) * 100.0, 0.0, 100.0)
+
+        seq_len = int(self.bundle.get("sequence_length", 20))
+        X_lstm_scaled = self.bundle["lstm_scaler"].transform(X_all)
+        sequences = _build_lstm_sequences(X_lstm_scaled, sequence_length=seq_len)
+        lstm_probs = self.lstm_model.predict(sequences, verbose=0).ravel()
+
+        xgb_w = float(self.bundle.get("xgb_weight", 0.75))
+        lstm_w = float(self.bundle.get("lstm_weight", 0.15))
+        iso_w = float(self.bundle.get("isolation_weight", 0.10))
+        threshold = float(self.bundle.get("threshold", 0.57))
+        anomaly_thresh = 70.0
+        temporal_thresh = 0.60
+
+        results = []
+        for i in range(len(X_all)):
+            xgb_prob = float(xgb_probs[i])
+            xgb_risk = float(xgb_prob * 100.0)
+            anomaly_risk = float(anomaly_risks[i])
+            lstm_prob = float(lstm_probs[i])
+
+            composite_risk = (xgb_w * xgb_prob) + (lstm_w * lstm_prob) + (iso_w * (anomaly_risk / 100.0))
+            health_score = float(np.clip(100.0 - (composite_risk * 100.0), 0.0, 100.0))
+
+            anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
+            temporal_warning = bool(lstm_prob >= temporal_thresh)
+
+            if composite_risk >= threshold:
+                predicted_failure = 1
+                decision_rule = f"Tri-Signal Weighted Risk ({composite_risk:.2f}) >= Gated Threshold ({threshold:.2f})"
+            elif xgb_prob >= 0.45:
+                predicted_failure = 1
+                decision_rule = "Direct XGBoost High Probability (>= 0.45)"
+            else:
+                predicted_failure = 0
+                decision_rule = "Normal Operating Boundary"
+
+            results.append({
+                "healthScore": round(health_score, 1),
+                "healthStatus": _classify_health_status(health_score),
+                "predictedFailure": predicted_failure,
+                "probability": round(float(np.clip(composite_risk, 0.0, 1.0)), 4),
+                "decisionRule": decision_rule,
+                "anomalyWarning": anomaly_warning,
+                "temporalWarning": temporal_warning,
+                "signals": {
+                    "xgboost": {
+                        "probability": round(xgb_prob, 4),
+                        "riskScore": round(xgb_risk, 1),
+                        "threshold": round(0.40, 2),
+                        "triggered": bool(xgb_prob >= 0.40),
+                    },
+                    "isolationForest": {
+                        "anomalyRisk": round(anomaly_risk, 1),
+                        "threshold": round(anomaly_thresh, 1),
+                        "triggered": anomaly_warning,
+                    },
+                    "lstm": {
+                        "probability": round(lstm_prob, 4),
+                        "threshold": round(temporal_thresh, 2),
+                        "triggered": temporal_warning,
+                    }
+                },
+                "formula": f"100 - (100 * ({xgb_w:.2f}×XGB + {lstm_w:.2f}×LSTM + {iso_w:.2f}×Iso))",
+                "modelMetadata": {
+                    "system": "Centrifugal Pump Tri-Signal Model",
+                    "weights": {"xgb": xgb_w, "lstm": lstm_w, "isolation": iso_w},
+                    "threshold": threshold,
+                    "accuracy": round(float(self.bundle.get("test_accuracy", 0.95)), 4),
+                    "f1": round(float(self.bundle.get("test_f1", 0.96)), 4)
+                }
+            })
+        return results
+
     def predict(self, current_telemetry: dict, history: list[dict] = None) -> dict:
         if not self.loaded:
             raise RuntimeError("Pump ML models are not loaded.")
@@ -715,109 +874,14 @@ class PumpMLService:
             jittered["temperature_motor"] = jittered.get("temperature_motor", 48.0) + float(np.random.normal(0, 0.1))
             records.insert(0, jittered)
 
-        df = pd.DataFrame(records)
-        base_numeric = [
-            "vibration_rms", "temperature_motor", "current_phase_avg",
-            "pressure_level", "rpm", "ambient_temp", "hours_since_maintenance"
-        ]
-        for col in base_numeric:
-            if col not in df.columns:
-                df[col] = np.nan
+        X_all = self._preprocess_dataframe(pd.DataFrame(records))
+        return self._score_preprocessed(X_all.iloc[-20:])[-1]
 
-        # Categorical / one-hot encoded operating modes for pump
-        df["operating_mode_idle"] = 0.0
-        df["operating_mode_normal"] = 1.0
-        df["operating_mode_peak"] = 0.0
-
-        feat_cols = self.bundle["features"]
-        df[feat_cols] = self.bundle["imputer"].transform(df[feat_cols])
-        latest_X = df[feat_cols].iloc[-1:]
-
-        # Signal 1: XGBoost
-        xgb_prob = float(self.bundle["xgboost_model"].predict_proba(latest_X)[0, 1])
-        xgb_risk = float(xgb_prob * 100.0)
-
-        # Signal 2: Isolation Forest
-        X_iso_scaled = self.bundle["iso_scaler"].transform(latest_X)
-        raw_score = float(-self.bundle["isolation_forest_model"].decision_function(X_iso_scaled)[0])
-        score_min = float(self.bundle.get("isolation_score_min", -0.0918))
-        score_max = float(self.bundle.get("isolation_score_max", 0.1912))
-        denom = max(1e-5, score_max - score_min)
-        anomaly_risk = float(np.clip(((raw_score - score_min) / denom) * 100.0, 0.0, 100.0))
-
-        # Signal 3: Keras LSTM (20 time-steps)
-        X_lstm_scaled = self.bundle["lstm_scaler"].transform(df[feat_cols].iloc[-20:])
-        lstm_prob = float(self.lstm_model.predict(np.expand_dims(X_lstm_scaled, 0), verbose=0)[0, 0])
-
-        # Composite multi-signal weighted risk score
-        xgb_w = float(self.bundle.get("xgb_weight", 0.75))
-        lstm_w = float(self.bundle.get("lstm_weight", 0.15))
-        iso_w = float(self.bundle.get("isolation_weight", 0.10))
-        composite_risk = (xgb_w * xgb_prob) + (lstm_w * lstm_prob) + (iso_w * (anomaly_risk / 100.0))
-
-        # Composite Health Score
-        health_score = float(np.clip(100.0 - (composite_risk * 100.0), 0.0, 100.0))
-
-        threshold = float(self.bundle.get("threshold", 0.57))
-        anomaly_thresh = 70.0
-        temporal_thresh = 0.60
-
-        anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
-        temporal_warning = bool(lstm_prob >= temporal_thresh)
-
-        if composite_risk >= threshold:
-            predicted_failure = 1
-            decision_rule = f"Tri-Signal Weighted Risk ({composite_risk:.2f}) >= Gated Threshold ({threshold:.2f})"
-        elif xgb_prob >= 0.45:
-            predicted_failure = 1
-            decision_rule = "Direct XGBoost High Probability (>= 0.45)"
-        else:
-            predicted_failure = 0
-            decision_rule = "Normal Operating Boundary"
-
-        if health_score >= 80.0:
-            health_status = "Healthy"
-        elif health_score >= 60.0:
-            health_status = "Warning"
-        elif health_score >= 30.0:
-            health_status = "Degrading"
-        else:
-            health_status = "Critical"
-
-        return {
-            "healthScore": round(health_score, 1),
-            "healthStatus": health_status,
-            "predictedFailure": predicted_failure,
-            "decisionRule": decision_rule,
-            "anomalyWarning": anomaly_warning,
-            "temporalWarning": temporal_warning,
-            "signals": {
-                "xgboost": {
-                    "probability": round(xgb_prob, 4),
-                    "riskScore": round(xgb_risk, 1),
-                    "threshold": round(0.40, 2),
-                    "triggered": bool(xgb_prob >= 0.40),
-                },
-                "isolationForest": {
-                    "anomalyRisk": round(anomaly_risk, 1),
-                    "threshold": round(anomaly_thresh, 1),
-                    "triggered": anomaly_warning,
-                },
-                "lstm": {
-                    "probability": round(lstm_prob, 4),
-                    "threshold": round(temporal_thresh, 2),
-                    "triggered": temporal_warning,
-                }
-            },
-            "formula": f"100 - (100 * ({xgb_w:.2f}×XGB + {lstm_w:.2f}×LSTM + {iso_w:.2f}×Iso))",
-            "modelMetadata": {
-                "system": "Centrifugal Pump Tri-Signal Model",
-                "weights": {"xgb": xgb_w, "lstm": lstm_w, "isolation": iso_w},
-                "threshold": threshold,
-                "accuracy": round(float(self.bundle.get("test_accuracy", 0.95)), 4),
-                "f1": round(float(self.bundle.get("test_f1", 0.96)), 4)
-            }
-        }
+    def predict_batch(self, df: pd.DataFrame) -> list[dict]:
+        if not self.loaded:
+            raise RuntimeError("Pump ML models are not loaded.")
+        X_all = self._preprocess_dataframe(df)
+        return self._score_preprocessed(X_all)
 
 
 class ModelRegistry:
@@ -860,6 +924,13 @@ class ModelRegistry:
         if not service or not service.loaded:
             raise ValueError(f"No real ML model available for equipment type '{equipment_type}'")
         return service.predict(current_telemetry, history=history)
+
+    def predict_batch(self, equipment_type: str, df: pd.DataFrame) -> list[dict]:
+        norm = self.normalize_type(equipment_type)
+        service = self.services.get(norm)
+        if not service or not service.loaded or not hasattr(service, "predict_batch"):
+            raise ValueError(f"Batch CSV inference is not available for equipment type '{equipment_type}'")
+        return service.predict_batch(df)
 
     def get_status(self) -> dict:
         return {

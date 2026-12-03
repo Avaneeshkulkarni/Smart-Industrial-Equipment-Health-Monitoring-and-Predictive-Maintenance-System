@@ -102,3 +102,102 @@ export async function fetchEquipmentMLInference(equipmentId: string): Promise<ML
   }
   return res.json();
 }
+
+export interface CsvRowPrediction {
+  rowIndex: number;
+  timestamp?: string;
+  predictedFailure: number;
+  probability: number;
+  healthScore: number;
+  healthStatus: 'Healthy' | 'Warning' | 'Degrading' | 'Critical';
+  decisionRule: string;
+  anomalyWarning: boolean;
+  temporalWarning: boolean;
+  operatingMode: string;
+  sensors: {
+    vibration_rms: number | null;
+    temperature_motor: number | null;
+    current_phase_avg: number | null;
+    pressure_level: number | null;
+    rpm: number | null;
+    ambient_temp: number | null;
+    hours_since_maintenance: number | null;
+  };
+  signals: {
+    xgboost: {
+      probability: number;
+      riskScore: number;
+      threshold: number;
+      triggered: boolean;
+    };
+    isolationForest: {
+      anomalyRisk: number;
+      threshold: number;
+      triggered: boolean;
+    };
+    lstm: {
+      probability: number;
+      threshold: number;
+      triggered: boolean;
+    };
+  };
+}
+
+export interface CsvPredictionResponse {
+  filename: string;
+  equipmentType: string;
+  rowCount: number;
+  returnedRows: number;
+  truncated: boolean;
+  maxRowsCap: number;
+  predictedFailures: number;
+  normalCount: number;
+  failureRate: number;
+  summary: {
+    avgHealthScore: number;
+    avgProbability: number;
+    avgAnomalyRisk: number;
+    healthStatusCounts: Record<string, number>;
+    operatingModeBreakdown: Array<{
+      mode: string;
+      total: number;
+      failures: number;
+      normal: number;
+    }>;
+  };
+  ignoredColumns: string[];
+  predictions: CsvRowPrediction[];
+}
+
+export async function predictCsvDataset(
+  file: File,
+  equipmentType: string = 'pump'
+): Promise<CsvPredictionResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('equipment_type', equipmentType);
+
+  const res = await fetch(
+    `${API}/ml/predict-csv?equipment_type=${encodeURIComponent(equipmentType)}`,
+    {
+      method: 'POST',
+      body: formData,
+    }
+  );
+
+  if (!res.ok) {
+    let message = `CSV prediction failed (${res.status})`;
+    try {
+      const errBody = await res.json();
+      if (errBody?.detail) {
+        message = typeof errBody.detail === 'string' ? errBody.detail : JSON.stringify(errBody.detail);
+      }
+    } catch {
+      // Fallback to status text if response is not JSON
+      message = `CSV prediction failed: ${res.status} ${res.statusText}`;
+    }
+    throw new Error(message);
+  }
+
+  return res.json();
+}

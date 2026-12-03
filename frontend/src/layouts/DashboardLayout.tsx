@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Cpu,
+  LayoutDashboard, Cpu, Upload,
   ChevronLeft, ChevronRight, Menu, User, LogOut,
   ChevronDown, Activity, Clock, ShieldCheck
 } from 'lucide-react';
@@ -9,13 +9,15 @@ import { useAppStore } from '../store/appStore';
 import { clsx } from 'clsx';
 
 const NAV_ITEMS = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Plant Dashboard', badge: 'Live' },
-  { to: '/equipment', icon: Cpu,             label: 'Monitored Assets', count: '9' },
+  { to: '/dashboard',      icon: LayoutDashboard, label: 'Plant Dashboard',  badge: 'Live' },
+  { to: '/equipment',      icon: Cpu,             label: 'Monitored Assets', count: '9' },
+  { to: '/upload-dataset', icon: Upload,          label: 'Custom Dataset',   badge: 'CSV' },
 ];
 
 const PAGE_TITLES: Record<string, string> = {
   '/dashboard': 'Plant Operations & Health Overview',
   '/equipment': 'Asset Management & Real-Time Telemetry',
+  '/upload-dataset': 'Custom Dataset Batch ML Inference',
 };
 
 interface DashboardLayoutProps {
