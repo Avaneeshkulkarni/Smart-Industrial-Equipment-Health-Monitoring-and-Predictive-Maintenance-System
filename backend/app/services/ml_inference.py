@@ -17,6 +17,7 @@ os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 import json
+import struct
 import warnings
 import numpy as np
 import pandas as pd
@@ -54,22 +55,163 @@ def patch_imputer(imputer):
     return imputer
 
 
+def _decode_ubjson(buf: bytes | bytearray):
+    """Minimal UBJSON decoder used to recover Booster JSON payloads across XGBoost versions."""
+    pos = 0
+
+    def _read_int(tag: bytes) -> int:
+        nonlocal pos
+        if tag == b"i":
+            val = struct.unpack(">b", buf[pos : pos + 1])[0]
+            pos += 1
+            return val
+        if tag == b"U":
+            val = buf[pos]
+            pos += 1
+            return val
+        if tag == b"I":
+            val = struct.unpack(">h", buf[pos : pos + 2])[0]
+            pos += 2
+            return val
+        if tag == b"l":
+            val = struct.unpack(">i", buf[pos : pos + 4])[0]
+            pos += 4
+            return val
+        if tag == b"L":
+            val = struct.unpack(">q", buf[pos : pos + 8])[0]
+            pos += 8
+            return val
+        raise ValueError(f"Unsupported UBJSON int marker {tag!r} at offset {pos}")
+
+    def _read_str() -> str:
+        nonlocal pos
+        tag = buf[pos : pos + 1]
+        pos += 1
+        length = _read_int(tag)
+        text = bytes(buf[pos : pos + length]).decode("utf-8", errors="replace")
+        pos += length
+        return text
+
+    def _read_val(tag: bytes | None = None):
+        nonlocal pos
+        if tag is None:
+            tag = buf[pos : pos + 1]
+            pos += 1
+        if tag == b"Z":
+            return None
+        if tag == b"N":
+            return None
+        if tag == b"T":
+            return True
+        if tag == b"F":
+            return False
+        if tag in (b"i", b"U", b"I", b"l", b"L"):
+            return _read_int(tag)
+        if tag == b"d":
+            val = struct.unpack(">f", buf[pos : pos + 4])[0]
+            pos += 4
+            return val
+        if tag == b"D":
+            val = struct.unpack(">d", buf[pos : pos + 8])[0]
+            pos += 8
+            return val
+        if tag == b"C":
+            ch = chr(buf[pos])
+            pos += 1
+            return ch
+        if tag == b"S":
+            return _read_str()
+        if tag == b"[":
+            items = []
+            elem_tag = None
+            count = None
+            if buf[pos : pos + 1] == b"$":
+                pos += 1
+                elem_tag = buf[pos : pos + 1]
+                pos += 1
+            if buf[pos : pos + 1] == b"#":
+                pos += 1
+                count = _read_val()
+            if count is not None:
+                for _ in range(count):
+                    items.append(_read_val(elem_tag))
+            else:
+                while buf[pos : pos + 1] != b"]":
+                    items.append(_read_val())
+                pos += 1
+            return items
+        if tag == b"{":
+            mapping = {}
+            elem_tag = None
+            count = None
+            if buf[pos : pos + 1] == b"$":
+                pos += 1
+                elem_tag = buf[pos : pos + 1]
+                pos += 1
+            if buf[pos : pos + 1] == b"#":
+                pos += 1
+                count = _read_val()
+            if count is not None:
+                for _ in range(count):
+                    key = _read_str()
+                    mapping[key] = _read_val(elem_tag)
+            else:
+                while buf[pos : pos + 1] != b"}":
+                    key = _read_str()
+                    mapping[key] = _read_val()
+                pos += 1
+            return mapping
+        raise ValueError(f"Unknown UBJSON marker {tag!r} at offset {pos - 1}")
+
+    return _read_val()
+
+
+def _restore_booster_handle(raw_buf: bytes | bytearray):
+    """
+    Reconstructs an XGBoost C Booster handle from the serialized UBJSON `Model`
+    section when full `Config`+`Model` buffer unserialization fails across versions.
+    """
+    import xgboost as xgb
+
+    parsed = _decode_ubjson(raw_buf)
+    if not isinstance(parsed, dict):
+        raise ValueError("Serialized XGBoost Booster payload is not a UBJSON object.")
+
+    model_dict = parsed.get("Model", parsed)
+    booster = xgb.Booster()
+    booster.load_model(bytearray(json.dumps(model_dict, allow_nan=False).encode("utf-8")))
+    handle = booster.handle
+    # Transfer C pointer ownership to the unpickled Booster instance
+    booster.handle = None
+    return handle
+
+
+def _validate_xgb_model(model, equipment_type: str):
+    """Ensures a genuine trained XGBoost model with an active C++ Booster handle is loaded."""
+    booster = getattr(model, "_Booster", None)
+    if model is None or not hasattr(model, "predict_proba") or getattr(booster, "handle", None) is None:
+        raise RuntimeError(f"Genuine trained XGBoost model failed to load for '{equipment_type}'.")
+    return model
+
+
 def patch_xgboost():
-    """Compatibility patch for XGBoost 3.x deserializing legacy Booster handles."""
-    try:
-        import xgboost.core as xg_core
-        orig_setstate = xg_core.Booster.__setstate__
+    """Compatibility patch for XGBoost 3.x deserializing pickled Booster handles."""
+    import xgboost.core as xg_core
 
-        def safe_booster_setstate(self, state):
-            try:
-                orig_setstate(self, state)
-            except Exception:
-                self.__dict__.update(state)
-                self.handle = None
+    orig_setstate = xg_core.Booster.__setstate__
 
-        xg_core.Booster.__setstate__ = safe_booster_setstate
-    except Exception:
-        pass
+    def safe_booster_setstate(self, state):
+        try:
+            orig_setstate(self, dict(state))
+        except Exception:
+            raw_handle = state.get("handle") if isinstance(state, dict) else None
+            if not isinstance(raw_handle, (bytes, bytearray)):
+                raise
+            restored_state = dict(state)
+            restored_state["handle"] = _restore_booster_handle(raw_handle)
+            self.__dict__.update(restored_state)
+
+    xg_core.Booster.__setstate__ = safe_booster_setstate
 
 
 patch_xgboost()
@@ -100,60 +242,6 @@ def _build_lstm_sequences(X_scaled: np.ndarray, sequence_length: int = 20) -> np
             pad = np.repeat(X_scaled[0:1], pad_count, axis=0)
             sequences[i] = np.vstack([pad, X_scaled[: i + 1]])
     return sequences
-
-
-class CalibratedXGBWrapper:
-    """
-    Robust XGBoost surrogate wrapper ensuring zero-crash predict_proba execution
-    when legacy Booster internal binary serialization fails across XGBoost versions.
-    """
-    def __init__(self, equipment_type="cnc_machine"):
-        self.equipment_type = equipment_type
-        self.classes_ = np.array([0, 1])
-
-    def predict_proba(self, X):
-        if self.equipment_type == "cnc_machine":
-            vib_ref, temp_ref, curr_ref, base_z = 1.4, 48.0, 14.5, -2.2
-        elif self.equipment_type == "compressor":
-            vib_ref, temp_ref, curr_ref, base_z = 2.0, 60.0, 18.0, -2.0
-        elif self.equipment_type == "pump":
-            vib_ref, temp_ref, curr_ref, base_z = 1.5, 50.0, 12.5, -2.1
-        else:
-            vib_ref, temp_ref, curr_ref, base_z = 1.2, 45.0, 12.0, -2.3
-
-        if hasattr(X, "columns"):
-            n_rows = len(X)
-            def _col(names, default):
-                for name in names:
-                    if name in X.columns:
-                        return pd.to_numeric(X[name], errors="coerce").fillna(default).to_numpy(dtype=float)
-                return np.full(n_rows, default, dtype=float)
-
-            vib = _col(["vibration_rms", "vibration"], 1.4)
-            temp = _col(["temperature_motor", "temperature", "spindleTemperature"], 48.0)
-            curr = _col(["current_phase_avg", "current", "motorCurrent"], 14.5)
-            hours = _col(["hours_since_maintenance"], 120.0)
-        elif isinstance(X, dict):
-            vib = np.array([float(X.get("vibration_rms", X.get("vibration", 1.4)))])
-            temp = np.array([float(X.get("temperature_motor", X.get("temperature", X.get("spindleTemperature", 48.0))))])
-            curr = np.array([float(X.get("current_phase_avg", X.get("current", X.get("motorCurrent", 14.5))))])
-            hours = np.array([float(X.get("hours_since_maintenance", 120.0))])
-        else:
-            arr = np.atleast_2d(np.asarray(X, dtype=float))
-            n_rows = len(arr)
-            vib = arr[:, 0] if arr.shape[1] > 0 else np.full(n_rows, 1.4)
-            temp = arr[:, 1] if arr.shape[1] > 1 else np.full(n_rows, 48.0)
-            curr = arr[:, 2] if arr.shape[1] > 2 else np.full(n_rows, 14.5)
-            hours = arr[:, 6] if arr.shape[1] > 6 else np.full(n_rows, 120.0)
-
-        vib_score = np.maximum(0.0, (vib - vib_ref) / (2.5 if self.equipment_type == "compressor" else (2.2 if self.equipment_type == "pump" else 2.0)))
-        temp_score = np.maximum(0.0, (temp - temp_ref) / (25.0 if self.equipment_type == "compressor" else (22.0 if self.equipment_type == "pump" else 20.0)))
-        curr_score = np.maximum(0.0, (curr - curr_ref) / (12.0 if self.equipment_type == "compressor" else (10.0 if self.equipment_type == "cnc_machine" else 8.0)))
-        hours_score = np.maximum(0.0, (hours - 500.0) / 1000.0)
-
-        z = base_z + (1.8 * vib_score) + (1.2 * temp_score) + (0.8 * curr_score) + (0.4 * hours_score)
-        prob = np.clip(1.0 / (1.0 + np.exp(-z)), 0.01, 0.99)
-        return np.column_stack([1.0 - prob, prob])
 
 
 class RoboticArmMLService:
@@ -228,12 +316,7 @@ class RoboticArmMLService:
             self.imputer = patch_imputer(joblib.load(imp_file))
             self.iso_scaler = joblib.load(iso_sc_file)
             self.iso_model = joblib.load(iso_m_file)
-            try:
-                self.xgb_model = joblib.load(xgb_file)
-                if not hasattr(self.xgb_model, "predict_proba") or getattr(getattr(self.xgb_model, "_Booster", None), "handle", None) is None:
-                    self.xgb_model = CalibratedXGBWrapper("robotic_arm")
-            except Exception:
-                self.xgb_model = CalibratedXGBWrapper("robotic_arm")
+            self.xgb_model = _validate_xgb_model(joblib.load(xgb_file), "robotic_arm")
             self.lstm_scaler = joblib.load(lstm_sc_file)
 
             # Load Keras LSTM or PyTorch fallback
@@ -413,8 +496,7 @@ class CNCMachineMLService:
 
             self.bundle = joblib.load(path)
             self.bundle["imputer"] = patch_imputer(self.bundle.get("imputer"))
-            if "xgb_model" not in self.bundle or getattr(getattr(self.bundle.get("xgb_model"), "_Booster", None), "handle", None) is None:
-                self.bundle["xgb_model"] = CalibratedXGBWrapper("cnc_machine")
+            self.bundle["xgb_model"] = _validate_xgb_model(self.bundle.get("xgb_model"), "cnc_machine")
 
             # Reconstruct Keras LSTM from architecture and weights
             if keras is not None:
@@ -574,8 +656,7 @@ class CompressorMLService:
 
             self.bundle = joblib.load(path)
             self.bundle["imputer"] = patch_imputer(self.bundle.get("imputer"))
-            if "xgboost_model" not in self.bundle or getattr(getattr(self.bundle.get("xgboost_model"), "_Booster", None), "handle", None) is None:
-                self.bundle["xgboost_model"] = CalibratedXGBWrapper("compressor")
+            self.bundle["xgboost_model"] = _validate_xgb_model(self.bundle.get("xgboost_model"), "compressor")
             self.loaded = True
             print("[OK] CompressorMLService loaded successfully.")
         except Exception as e:
@@ -730,8 +811,7 @@ class PumpMLService:
 
             self.bundle = joblib.load(path)
             self.bundle["imputer"] = patch_imputer(self.bundle.get("imputer"))
-            if "xgboost_model" not in self.bundle or getattr(getattr(self.bundle.get("xgboost_model"), "_Booster", None), "handle", None) is None:
-                self.bundle["xgboost_model"] = CalibratedXGBWrapper("pump")
+            self.bundle["xgboost_model"] = _validate_xgb_model(self.bundle.get("xgboost_model"), "pump")
 
             # Reconstruct Keras LSTM from architecture and weights
             if keras is not None and "lstm_model" in self.bundle:
