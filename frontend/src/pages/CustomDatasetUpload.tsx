@@ -1,15 +1,33 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
-  AreaChart, Area, LineChart, Line, BarChart, Bar,
-  XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine,
-  ResponsiveContainer, Legend,
+  AreaChart,
+  Area,
+  LineChart,
+  Line,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine,
+  ResponsiveContainer,
+  Legend,
 } from 'recharts';
 import {
-  Upload, FileSpreadsheet, Play, AlertTriangle,
-  Activity, Cpu, Radio, Sparkles, ShieldCheck,
-  Download, Loader2, Info, Search, RotateCcw,
-  AlertCircle, TrendingUp, TrendingDown, Minus, Clock,
+  Upload,
+  FileSpreadsheet,
+  Play,
+  AlertTriangle,
+  Download,
+  Loader2,
+  Info,
+  Search,
+  RotateCcw,
+  TrendingUp,
+  TrendingDown,
+  Minus,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import {
@@ -23,23 +41,24 @@ import { RULCard } from '../components/shared/RULCard';
 import { AlertPanel } from '../components/shared/AlertPanel';
 import { PredictionPanel } from '../components/shared/PredictionPanel';
 import { getSensorStatus } from '../utils/health';
+import { useAppStore } from '../store/appStore';
 import type { Equipment, EquipmentType, Prediction } from '../types';
 
 const MODEL_OPTIONS: Array<{ value: EquipmentType; label: string; desc: string }> = [
   {
     value: 'pump',
     label: 'Centrifugal Pump (pump_predictive_maintenance.pkl)',
-    desc: 'Uses all 7 numeric sensors + one-hot operating_mode + trained SimpleImputer',
+    desc: 'Uses 7 numeric sensors, one-hot operating_mode, and trained SimpleImputer',
   },
   {
     value: 'cnc_machine',
     label: 'CNC Machine (cnc_complete_system.pkl)',
-    desc: 'Uses rolling-5 + diff temporal engineering + trained SimpleImputer',
+    desc: 'Uses rolling-5 + diff temporal features and trained SimpleImputer',
   },
   {
     value: 'compressor',
     label: 'Industrial Compressor (compressor_predictive_maintenance_model.pkl)',
-    desc: 'Uses tri-signal weighted fusion + rolling-5 + trained SimpleImputer',
+    desc: 'Uses tri-signal weighted fusion, rolling-5 features, and trained SimpleImputer',
   },
 ];
 
@@ -73,9 +92,21 @@ const CSV_SENSOR_SPECS: CsvSensorSpec[] = [
 ];
 
 const SENSOR_STATUS_COLORS = {
-  healthy: { text: 'text-emerald-400', bg: 'bg-slate-900/80 border-slate-800/90 hover:border-slate-700' },
-  warning: { text: 'text-amber-400', bg: 'bg-amber-950/20 border-amber-500/30 hover:border-amber-500/40' },
-  critical: { text: 'text-red-400', bg: 'bg-red-950/20 border-red-500/30 hover:border-red-500/40' },
+  healthy: {
+    text: 'text-slate-900 dark:text-zinc-100',
+    dot: 'bg-emerald-500',
+    border: 'border-slate-200 bg-white dark:border-zinc-800 dark:bg-[#11141a]',
+  },
+  warning: {
+    text: 'text-amber-700 dark:text-amber-400',
+    dot: 'bg-amber-500',
+    border: 'border-amber-300 bg-white dark:border-amber-500/40 dark:bg-[#11141a]',
+  },
+  critical: {
+    text: 'text-red-700 dark:text-red-400',
+    dot: 'bg-red-500',
+    border: 'border-red-300 bg-white dark:border-red-500/40 dark:bg-[#11141a]',
+  },
 };
 
 function generateSampleCsv(): string {
@@ -112,6 +143,9 @@ function toEquipmentStatus(healthScore: number): Equipment['status'] {
 }
 
 export function CustomDatasetUpload(): React.ReactElement {
+  const theme = useAppStore((s) => s.theme);
+  const isLight = theme === 'light';
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [equipmentType, setEquipmentType] = useState<EquipmentType>('pump');
@@ -194,13 +228,11 @@ export function CustomDatasetUpload(): React.ReactElement {
     URL.revokeObjectURL(url);
   }
 
-  // Row currently inspected (null = aggregate dataset overview)
   const inspectedRow = useMemo(() => {
     if (!result || selectedRowIndex === null) return null;
     return result.predictions.find((r) => r.rowIndex === selectedRowIndex) ?? null;
   }, [result, selectedRowIndex]);
 
-  // Build Monitored-Asset-compatible Equipment object for EquipmentHeader
   const syntheticEquipment = useMemo<Equipment | null>(() => {
     if (!result) return null;
     const score = inspectedRow ? inspectedRow.healthScore : result.summary.avgHealthScore;
@@ -210,7 +242,7 @@ export function CustomDatasetUpload(): React.ReactElement {
       0;
 
     return {
-      id: inspectedRow ? `CSV-ROW-${inspectedRow.rowIndex}` : 'CSV-DATASET',
+      id: inspectedRow ? `ROW-${inspectedRow.rowIndex}` : 'CSV-BATCH',
       name: result.filename,
       type: (result.equipmentType as EquipmentType) || 'pump',
       status: toEquipmentStatus(score),
@@ -218,19 +250,20 @@ export function CustomDatasetUpload(): React.ReactElement {
       plant: 'custom-csv',
       location: inspectedRow
         ? `Row #${inspectedRow.rowIndex} · Mode: ${inspectedRow.operatingMode}`
-        : `${result.rowCount.toLocaleString()} Rows · ${result.predictedFailures} Failure(s) Predicted`,
+        : `${result.rowCount.toLocaleString()} rows · ${result.predictedFailures} failures predicted`,
       installDate: '-',
-      lastMaintenanceDate: `${result.normalCount} Normal Rows`,
-      nextMaintenanceDate: `${result.predictedFailures} Failures (${result.failureRate}%)`,
-      model: MODEL_OPTIONS.find((m) => m.value === result.equipmentType)?.label.split(' (')[0] ?? result.equipmentType,
-      manufacturer: 'Custom CSV Upload',
+      lastMaintenanceDate: `${result.normalCount} normal`,
+      nextMaintenanceDate: `${result.predictedFailures} failures (${result.failureRate}%)`,
+      model:
+        MODEL_OPTIONS.find((m) => m.value === result.equipmentType)?.label.split(' (')[0] ??
+        result.equipmentType,
+      manufacturer: 'CSV Upload',
       serialNumber: `BATCH-${result.rowCount}`,
       operatingHours: Math.round(latestHours || 0),
       tags: ['custom-csv', result.equipmentType],
     };
   }, [result, inspectedRow]);
 
-  // Build Monitored-Asset-compatible Prediction object for PredictionPanel & RULCard
   const activePrediction = useMemo<Prediction | null>(() => {
     if (!result) return null;
     if (!inspectedRow) return result.prediction;
@@ -238,14 +271,17 @@ export function CustomDatasetUpload(): React.ReactElement {
     const baseRul = result.prediction.rul;
     const rowScore = inspectedRow.healthScore;
     const estDays =
-      rowScore >= 90 ? Math.round(120 + (rowScore - 90) * 6) :
-      rowScore >= 70 ? Math.round(45 + (rowScore - 70) * 3.75) :
-      rowScore >= 40 ? Math.round(14 + (rowScore - 40)) :
-      Math.max(2, Math.round(rowScore * 0.3));
+      rowScore >= 90
+        ? Math.round(120 + (rowScore - 90) * 6)
+        : rowScore >= 70
+        ? Math.round(45 + (rowScore - 70) * 3.75)
+        : rowScore >= 40
+        ? Math.round(14 + (rowScore - 40))
+        : Math.max(2, Math.round(rowScore * 0.3));
 
     return {
       ...result.prediction,
-      equipmentId: `CSV-ROW-${inspectedRow.rowIndex}`,
+      equipmentId: `ROW-${inspectedRow.rowIndex}`,
       timestamp: inspectedRow.timestamp ?? result.prediction.timestamp,
       anomalyScore: Math.round((inspectedRow.signals.isolationForest.anomalyRisk / 100) * 1000) / 1000,
       riskScore: Math.round((100 - rowScore) * 10) / 10,
@@ -255,7 +291,7 @@ export function CustomDatasetUpload(): React.ReactElement {
       signals: inspectedRow.signals,
       rul: {
         ...baseRul,
-        equipmentId: `CSV-ROW-${inspectedRow.rowIndex}`,
+        equipmentId: `ROW-${inspectedRow.rowIndex}`,
         estimatedDays: estDays,
         lowerBound: Math.max(1, Math.round(estDays * 0.8)),
         upperBound: Math.round(estDays * 1.25),
@@ -263,7 +299,6 @@ export function CustomDatasetUpload(): React.ReactElement {
     };
   }, [result, inspectedRow]);
 
-  // Trajectory points for RealTimeHealthMonitor-style AreaChart
   const trajectoryData = useMemo(() => {
     if (!result) return [];
     return result.predictions.map((row) => ({
@@ -272,8 +307,6 @@ export function CustomDatasetUpload(): React.ReactElement {
       healthScore: row.healthScore,
       anomalyRisk: Math.round((100 - row.healthScore) * 10) / 10,
       failureProbPct: Math.round(row.probability * 1000) / 10,
-      isoRisk: row.signals.isolationForest.anomalyRisk,
-      predictedFailure: row.predictedFailure,
       operatingMode: row.operatingMode,
     }));
   }, [result]);
@@ -299,12 +332,14 @@ export function CustomDatasetUpload(): React.ReactElement {
 
   const currentScore = activePrediction?.healthScore ?? 0;
   const currentRisk = activePrediction?.riskScore ?? 0;
-  const statusColor = currentScore >= 80 ? 'emerald' : currentScore >= 60 ? 'amber' : 'red';
+  const statusTone = currentScore >= 80 ? 'emerald' : currentScore >= 60 ? 'amber' : 'red';
   const statusLabel =
-    currentScore >= 80 ? 'Nominal Operation' :
-    currentScore >= 60 ? 'Operational Degradation' : 'Critical Fault Condition';
+    currentScore >= 80
+      ? 'Nominal Operation'
+      : currentScore >= 60
+      ? 'Degrading Performance'
+      : 'Critical Condition';
 
-  // Active sensor reference row (inspected row, or latest row in CSV)
   const activeSensorRow = useMemo(() => {
     if (!result || result.predictions.length === 0) return null;
     return inspectedRow ?? result.predictions[result.predictions.length - 1];
@@ -312,26 +347,30 @@ export function CustomDatasetUpload(): React.ReactElement {
 
   const visibleCharts = showAllCharts ? CSV_SENSOR_SPECS : CSV_SENSOR_SPECS.slice(0, 4);
 
+  const gridStroke = isLight ? '#e2e8f0' : '#1e222c';
+  const axisStroke = isLight ? '#cbd5e1' : '#27272a';
+  const tickStroke = isLight ? '#475569' : '#71717a';
+
   return (
     <div className="space-y-6">
-      {/* ─── Upload Control Card ───────────────────────────────────────────── */}
-      <section className="industrial-card rounded-2xl p-5 md:p-6 border border-slate-800/90 shadow-xl space-y-5">
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shadow-lg shadow-indigo-500/10">
-              <FileSpreadsheet size={20} className="text-indigo-400" />
+      {/* Upload Card */}
+      <section className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-zinc-800">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-md bg-slate-100 dark:bg-[#161a22] border border-slate-200 dark:border-zinc-800 flex items-center justify-center text-slate-600 dark:text-zinc-300">
+              <FileSpreadsheet size={18} />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-base md:text-lg font-bold text-slate-100 tracking-tight">
-                  Upload Custom Dataset
+                <h1 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+                  Batch CSV Inference
                 </h1>
-                <span className="px-2 py-0.5 text-[10px] font-bold font-mono bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 rounded">
-                  BATCH CSV INFERENCE · MAX 500 ROWS
+                <span className="px-2 py-0.5 text-[11px] font-mono bg-slate-100 dark:bg-[#161a22] text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-zinc-800 rounded">
+                  Up to 500 rows returned
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Upload a CSV file to run the trained ML preprocessing and tri-signal pipeline in the Monitored Asset instrument layout.
+              <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                Upload telemetry CSV files to score rows with the trained preprocessing and tri-signal pipeline.
               </p>
             </div>
           </div>
@@ -339,31 +378,37 @@ export function CustomDatasetUpload(): React.ReactElement {
           <button
             type="button"
             onClick={handleDownloadSample}
-            className="flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border border-slate-700 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-[#161a22] dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 border border-slate-200 dark:border-zinc-800 transition-colors cursor-pointer self-start sm:self-auto"
           >
-            <Download size={14} className="text-cyan-400" />
+            <Download size={13} className="text-slate-500 dark:text-zinc-400" />
             Download Sample CSV
           </button>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* File Picker */}
-          <div className="lg:col-span-7 space-y-2.5">
-            <label htmlFor="csv-file-input" className="block text-xs font-mono font-bold uppercase tracking-wider text-slate-300">
-              1. Select Telemetry CSV File (.csv only)
+          {/* File Dropzone */}
+          <div className="lg:col-span-7 space-y-2">
+            <label
+              htmlFor="csv-file-input"
+              className="block text-xs font-medium text-slate-700 dark:text-zinc-300"
+            >
+              1. Telemetry CSV File
             </label>
             <div
-              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
               onDragLeave={() => setDragOver(false)}
               onDrop={handleDrop}
               onClick={() => fileInputRef.current?.click()}
               className={clsx(
-                'rounded-xl border-2 border-dashed p-5 text-center cursor-pointer transition-all',
+                'rounded-md border border-dashed p-5 text-center cursor-pointer transition-colors',
                 dragOver
-                  ? 'border-blue-400 bg-blue-500/10'
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/5'
                   : selectedFile
-                  ? 'border-emerald-500/50 bg-emerald-500/5 hover:border-emerald-400/70'
-                  : 'border-slate-700/80 bg-slate-950/50 hover:border-slate-600 hover:bg-slate-900/60',
+                  ? 'border-emerald-500/60 bg-emerald-50/70 dark:bg-emerald-500/5'
+                  : 'border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#0b0d11] hover:border-slate-400 dark:hover:border-zinc-600'
               )}
             >
               <input
@@ -375,67 +420,85 @@ export function CustomDatasetUpload(): React.ReactElement {
                 className="hidden"
                 aria-label="Upload CSV dataset"
               />
-              <Upload size={24} className={clsx('mx-auto mb-2', selectedFile ? 'text-emerald-400' : 'text-slate-400')} />
+              <Upload
+                size={20}
+                className={clsx(
+                  'mx-auto mb-2',
+                  selectedFile
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-400 dark:text-zinc-500'
+                )}
+              />
               {selectedFile ? (
                 <div>
-                  <p className="text-sm font-bold text-emerald-300 font-mono">{selectedFile.name}</p>
-                  <p className="text-xs text-slate-400 font-mono mt-0.5">
-                    {(selectedFile.size / 1024).toFixed(1)} KB · Click to replace file
+                  <p className="text-sm font-medium text-slate-900 dark:text-zinc-100 font-mono">
+                    {selectedFile.name}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400 font-mono mt-0.5">
+                    {(selectedFile.size / 1024).toFixed(1)} KB · Click to replace
                   </p>
                 </div>
               ) : (
                 <div>
-                  <p className="text-sm font-semibold text-slate-200">
-                    Click to browse or drag & drop a <span className="text-cyan-400 font-mono">.csv</span> file
+                  <p className="text-xs font-medium text-slate-700 dark:text-zinc-200">
+                    Click to select or drag a{' '}
+                    <span className="font-mono text-blue-600 dark:text-blue-400">.csv</span> file
                   </p>
-                  <p className="text-xs text-slate-500 mt-0.5">Supports missing values (auto-imputed) and extra metadata columns</p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-500 mt-0.5">
+                    Missing sensor cells are auto-imputed; extra columns are ignored
+                  </p>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Target Model & Predict Button */}
+          {/* Model & Action */}
           <div className="lg:col-span-5 space-y-3.5">
             <div>
-              <label htmlFor="csv-model-select" className="block text-xs font-mono font-bold uppercase tracking-wider text-slate-300 mb-2">
-                2. Target Trained Model
+              <label
+                htmlFor="csv-model-select"
+                className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-2"
+              >
+                2. Target Model
               </label>
               <select
                 id="csv-model-select"
                 value={equipmentType}
                 onChange={(e) => setEquipmentType(e.target.value as EquipmentType)}
-                className="w-full bg-slate-950 border border-slate-700/80 text-slate-200 text-xs font-medium rounded-lg px-3 py-2.5 focus:outline-none focus:border-blue-500 cursor-pointer"
+                className="w-full bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 text-xs rounded-md px-3 py-2 focus:outline-none focus:border-blue-500 cursor-pointer"
               >
                 {MODEL_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  <option key={opt.value} value={opt.value} className="bg-white dark:bg-[#11141a]">
+                    {opt.label}
+                  </option>
                 ))}
               </select>
-              <p className="text-[11px] text-slate-400 mt-1.5">
+              <p className="text-[11px] text-slate-500 dark:text-zinc-500 mt-1.5">
                 {MODEL_OPTIONS.find((m) => m.value === equipmentType)?.desc}
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handlePredict}
                 disabled={mutation.isPending || !selectedFile}
                 className={clsx(
-                  'flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-lg',
+                  'flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-md text-xs font-medium transition-colors',
                   mutation.isPending || !selectedFile
-                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
-                    : 'bg-blue-600 hover:bg-blue-500 text-white shadow-blue-600/25 cursor-pointer',
+                    ? 'bg-slate-200 text-slate-400 dark:bg-zinc-800 dark:text-zinc-500 cursor-not-allowed'
+                    : 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
                 )}
               >
                 {mutation.isPending ? (
                   <>
-                    <Loader2 size={15} className="animate-spin" />
-                    Running Predictions…
+                    <Loader2 size={14} className="animate-spin" />
+                    Scoring…
                   </>
                 ) : (
                   <>
-                    <Play size={14} />
-                    Predict
+                    <Play size={13} />
+                    Run Batch Prediction
                   </>
                 )}
               </button>
@@ -445,7 +508,7 @@ export function CustomDatasetUpload(): React.ReactElement {
                   type="button"
                   onClick={handleReset}
                   disabled={mutation.isPending}
-                  className="px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 transition-colors cursor-pointer flex items-center gap-1.5"
+                  className="px-3 py-2 rounded-md text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-[#161a22] dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-800 transition-colors cursor-pointer inline-flex items-center gap-1.5"
                 >
                   <RotateCcw size={13} />
                   Clear
@@ -455,56 +518,66 @@ export function CustomDatasetUpload(): React.ReactElement {
           </div>
         </div>
 
-        {/* Schema Banner */}
-        <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        {/* Required Columns */}
+        <div className="rounded-md bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 p-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono font-bold text-slate-400 uppercase mr-1">Required:</span>
+            <span className="font-medium text-slate-600 dark:text-zinc-400 mr-1">
+              Required columns:
+            </span>
             {REQUIRED_COLUMNS.map((col) => (
-              <span key={col} className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700/80 font-mono text-cyan-300">
+              <span
+                key={col}
+                className="px-1.5 py-0.5 rounded bg-white dark:bg-[#161a22] border border-slate-200 dark:border-zinc-800 font-mono text-slate-700 dark:text-zinc-300"
+              >
                 {col}
               </span>
             ))}
           </div>
-          <span className="text-slate-500 font-mono">
+          <span className="text-slate-500 dark:text-zinc-500">
             Ignored: timestamp, machine_type, failure_within_24h, failure_type
           </span>
         </div>
 
         {mutation.isPending && (
-          <div role="status" className="rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 flex items-center gap-3 text-xs text-blue-200">
-            <Loader2 size={18} className="animate-spin text-blue-400 flex-shrink-0" />
+          <div
+            role="status"
+            className="rounded-md border border-blue-200 dark:border-blue-500/25 bg-blue-50 dark:bg-blue-500/10 p-3.5 flex items-center gap-3 text-xs text-slate-800 dark:text-zinc-200"
+          >
+            <Loader2 size={16} className="animate-spin text-blue-600 dark:text-blue-400 flex-shrink-0" />
             <div>
-              <p className="font-bold">Evaluating Dataset with Trained ML Pipeline…</p>
-              <p className="text-blue-300/80 mt-0.5">
-                Running saved SimpleImputer, operating_mode encoding, and XGBoost + Isolation Forest + Keras LSTM scoring.
+              <p className="font-medium">Evaluating dataset…</p>
+              <p className="text-slate-600 dark:text-zinc-400 mt-0.5">
+                Running SimpleImputer, operating_mode encoding, and XGBoost + Isolation Forest + LSTM.
               </p>
             </div>
           </div>
         )}
 
         {activeError && (
-          <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 flex items-start gap-3 text-xs text-rose-200">
-            <AlertTriangle size={18} className="text-rose-400 flex-shrink-0 mt-0.5" />
+          <div
+            role="alert"
+            className="rounded-md border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 p-3.5 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300"
+          >
+            <AlertTriangle size={16} className="text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
             <div>
-              <p className="font-bold text-rose-300 uppercase tracking-wider">Validation / Inference Error</p>
-              <p className="mt-1 font-mono text-rose-200">{activeError}</p>
+              <p className="font-medium">Validation / Inference Error</p>
+              <p className="mt-0.5 font-mono text-red-600 dark:text-red-200/90">{activeError}</p>
             </div>
           </div>
         )}
       </section>
 
-      {/* ─── Monitored-Asset-Format Instrument Output ──────────────────────── */}
+      {/* Results */}
       {result && syntheticEquipment && activePrediction && (
         <div className="space-y-6">
-          {/* Supervisory Breadcrumb & Row Inspection Indicator */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-mono text-slate-400">
-              <span>CUSTOM DATASET</span>
-              <span className="text-slate-600">/</span>
-              <span>BATCH INSTRUMENT DIAGNOSTICS</span>
-              <span className="text-slate-600">/</span>
-              <span className="text-slate-200 font-semibold">{result.filename}</span>
-              <span className="text-cyan-400">[{syntheticEquipment.id}]</span>
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
+              <span>Batch Diagnostics</span>
+              <span className="text-slate-300 dark:text-zinc-700">/</span>
+              <span className="text-slate-800 dark:text-zinc-200 font-medium">{result.filename}</span>
+              <span className="font-mono text-slate-400 dark:text-zinc-500">
+                [{syntheticEquipment.id}]
+              </span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -512,202 +585,193 @@ export function CustomDatasetUpload(): React.ReactElement {
                 <button
                   type="button"
                   onClick={() => setSelectedRowIndex(null)}
-                  className="text-[11px] font-mono bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 px-2.5 py-1 rounded-full cursor-pointer"
+                  className="text-xs bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/10 dark:hover:bg-blue-500/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-500/30 px-2.5 py-1 rounded-md cursor-pointer"
                 >
-                  Inspecting Row #{inspectedRow.rowIndex} · Reset to Dataset Overview
+                  Inspecting row #{inspectedRow.rowIndex} · Reset to dataset overview
                 </button>
               )}
-              <span className="inline-flex items-center gap-1.5 text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                ROWS EVALUATED: {result.rowCount.toLocaleString()}
+              <span className="text-xs font-mono text-slate-600 dark:text-zinc-400 bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 px-2.5 py-1 rounded-md">
+                {result.rowCount.toLocaleString()} rows evaluated
               </span>
             </div>
           </div>
 
           {result.truncated && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex items-center gap-2.5 text-xs text-amber-200">
-              <Info size={16} className="text-amber-400 flex-shrink-0" />
+            <div className="rounded-md border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-2.5 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-200">
+              <Info size={15} className="text-amber-600 dark:text-amber-400 flex-shrink-0" />
               <span>
-                Dataset contains <strong className="font-mono">{result.rowCount.toLocaleString()}</strong> rows.
-                Per-row predictions and charts show the first <strong className="font-mono">{result.returnedRows}</strong> rows (capped at {result.maxRowsCap}); summary totals reflect all {result.rowCount.toLocaleString()} rows.
+                Dataset has <strong className="font-mono">{result.rowCount.toLocaleString()}</strong> rows.
+                Per-row charts and table display the first{' '}
+                <strong className="font-mono">{result.returnedRows}</strong> rows; summary KPIs reflect all rows.
               </span>
             </div>
           )}
 
-          {/* ── 1. Equipment Header (exact Monitored Asset component) ──────── */}
           <EquipmentHeader equipment={syntheticEquipment} />
 
-          {/* ── 2. ML Health & Anomaly Stream (matching RealTimeHealthMonitor) */}
-          <div className="industrial-card rounded-2xl p-5 md:p-6 border border-slate-800/90 shadow-2xl relative overflow-hidden">
-            <div className="absolute top-0 right-0 -mr-20 -mt-20 w-80 h-80 bg-blue-500/5 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute bottom-0 left-0 -ml-20 -mb-20 w-80 h-80 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
-
-            {/* Top Bar */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-800/80">
-              <div className="flex items-center gap-3.5">
-                <div className="relative flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/15 to-teal-500/15 border border-emerald-500/30 shadow-lg shadow-emerald-500/10">
-                  <Radio size={18} className="text-emerald-400" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h2 className="text-sm md:text-base font-extrabold text-slate-100 tracking-tight uppercase">
-                      ML Health & Anomaly Trajectory
-                    </h2>
-                    <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-blue-500/15 text-blue-400 border border-blue-500/30 rounded">
-                      {inspectedRow ? `ROW #${inspectedRow.rowIndex}` : `BATCH INFERENCE (${result.returnedRows} PTS)`}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 flex items-center gap-2 mt-0.5 flex-wrap">
-                    <span>Model Artifact: <span className="text-slate-300 font-mono font-semibold">{activePrediction.modelArtifact}</span></span>
-                    <span>•</span>
-                    <span className="flex items-center gap-1">
-                      <Clock size={12} className="text-slate-500" />
-                      <span>Predicted Failures: <span className="text-slate-200 font-mono font-semibold">{result.predictedFailures} / {result.rowCount}</span></span>
-                    </span>
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 self-stretch sm:self-auto justify-end">
-                <div className="text-right">
-                  <span className="text-[10px] text-slate-400 font-mono uppercase tracking-wider block">Decision State</span>
-                  <span className={clsx(
-                    'text-xs font-bold font-mono px-3 py-1 rounded-full inline-flex items-center gap-1.5 border shadow-sm',
-                    statusColor === 'emerald' && 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
-                    statusColor === 'amber' && 'bg-amber-500/10 text-amber-400 border-amber-500/30',
-                    statusColor === 'red' && 'bg-red-500/10 text-red-400 border-red-500/30',
-                  )}>
-                    <span className={clsx('w-2 h-2 rounded-full', statusColor === 'emerald' ? 'bg-emerald-400' : statusColor === 'amber' ? 'bg-amber-400' : 'bg-red-400')} />
-                    {statusLabel}
+          {/* Trajectory Card */}
+          <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-zinc-800">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                  Health & Anomaly Trajectory{' '}
+                  <span className="text-xs font-normal text-slate-500 dark:text-zinc-400 ml-1">
+                    {inspectedRow ? `(Row #${inspectedRow.rowIndex})` : `(${result.returnedRows} pts)`}
                   </span>
-                </div>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                  Artifact:{' '}
+                  <span className="font-mono text-slate-700 dark:text-zinc-300">
+                    {activePrediction.modelArtifact}
+                  </span>
+                  {' · '}
+                  Predicted failures:{' '}
+                  <span className="font-mono text-slate-800 dark:text-zinc-200">
+                    {result.predictedFailures} / {result.rowCount}
+                  </span>
+                </p>
               </div>
+
+              <span
+                className={clsx(
+                  'text-xs font-medium px-2.5 py-1 rounded-md inline-flex items-center gap-1.5 border self-start sm:self-auto',
+                  statusTone === 'emerald' &&
+                    'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/25',
+                  statusTone === 'amber' &&
+                    'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/25',
+                  statusTone === 'red' &&
+                    'bg-red-50 text-red-700 border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/25'
+                )}
+              >
+                <span
+                  className={clsx(
+                    'w-1.5 h-1.5 rounded-full',
+                    statusTone === 'emerald'
+                      ? 'bg-emerald-500'
+                      : statusTone === 'amber'
+                      ? 'bg-amber-500'
+                      : 'bg-red-500'
+                  )}
+                />
+                {statusLabel}
+              </span>
             </div>
 
-            {/* 4 Key Metrics Cards (exact RealTimeHealthMonitor structure) */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
-              <div className="industrial-card rounded-xl p-4 border border-slate-800 relative overflow-hidden">
-                <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-                  <span className="font-semibold uppercase tracking-wider text-[10px]">
-                    {inspectedRow ? 'Row Health Index' : 'Avg Health Index'}
-                  </span>
-                  <Activity size={15} className="text-emerald-400" />
-                </div>
-                <div className="flex items-baseline gap-2.5">
-                  <span className={clsx(
-                    'text-3xl font-black font-mono tracking-tight tabular-nums',
-                    currentScore >= 80 ? 'text-emerald-400' : currentScore >= 60 ? 'text-amber-400' : 'text-red-400',
-                  )}>
-                    {currentScore.toFixed(1)}%
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1 font-medium">Consensus model ensemble</p>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-3.5">
+                <span className="text-xs text-slate-500 dark:text-zinc-400 block mb-1">
+                  {inspectedRow ? 'Row Health' : 'Avg Health'}
+                </span>
+                <span
+                  className={clsx(
+                    'text-2xl font-semibold font-mono tabular-nums',
+                    currentScore >= 80
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : currentScore >= 60
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-red-700 dark:text-red-400'
+                  )}
+                >
+                  {currentScore.toFixed(1)}%
+                </span>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-500 mt-0.5">Ensemble score</p>
               </div>
 
-              <div className="industrial-card rounded-xl p-4 border border-slate-800 relative overflow-hidden">
-                <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-                  <span className="font-semibold uppercase tracking-wider text-[10px]">Composite Risk Index</span>
-                  <AlertCircle size={15} className="text-rose-400" />
-                </div>
-                <div className="flex items-baseline gap-2.5">
-                  <span className={clsx(
-                    'text-3xl font-black font-mono tracking-tight tabular-nums',
-                    currentRisk <= 20 ? 'text-emerald-400' : currentRisk <= 40 ? 'text-amber-400' : 'text-rose-400',
-                  )}>
-                    {currentRisk.toFixed(1)}%
-                  </span>
-                  <span className="text-xs font-mono font-semibold text-slate-400">
-                    {currentRisk <= 20 ? 'Nominal' : currentRisk <= 40 ? 'Elevated' : 'High Risk'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1 font-medium">
-                  {result.predictedFailures} failure(s) · {result.failureRate}% rate
+              <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-3.5">
+                <span className="text-xs text-slate-500 dark:text-zinc-400 block mb-1">
+                  Composite Risk
+                </span>
+                <span
+                  className={clsx(
+                    'text-2xl font-semibold font-mono tabular-nums',
+                    currentRisk <= 20
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : currentRisk <= 40
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-red-700 dark:text-red-400'
+                  )}
+                >
+                  {currentRisk.toFixed(1)}%
+                </span>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-500 mt-0.5">
+                  {result.predictedFailures} failures ({result.failureRate}%)
                 </p>
               </div>
 
-              <div className="industrial-card rounded-xl p-4 border border-slate-800 relative overflow-hidden">
-                <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-                  <span className="font-semibold uppercase tracking-wider text-[10px]">Model F1 / Confidence</span>
-                  <ShieldCheck size={15} className="text-blue-400" />
-                </div>
-                <div className="flex items-baseline gap-2.5">
-                  <span className="text-3xl font-black font-mono text-blue-400 tracking-tight tabular-nums">
-                    {(activePrediction.predictionConfidence * 100).toFixed(0)}%
-                  </span>
-                  <span className="text-xs font-mono text-slate-400 font-semibold">Confidence</span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1 font-medium">
-                  Mean Prob: {(result.summary.avgProbability * 100).toFixed(1)}%
+              <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-3.5">
+                <span className="text-xs text-slate-500 dark:text-zinc-400 block mb-1">
+                  Model Accuracy
+                </span>
+                <span className="text-2xl font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
+                  {(activePrediction.predictionConfidence * 100).toFixed(0)}%
+                </span>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-500 mt-0.5">
+                  Mean prob: {(result.summary.avgProbability * 100).toFixed(1)}%
                 </p>
               </div>
 
-              <div className="industrial-card rounded-xl p-4 border border-slate-800 relative overflow-hidden">
-                <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-                  <span className="font-semibold uppercase tracking-wider text-[10px]">Projected RUL</span>
-                  <Sparkles size={15} className="text-indigo-400" />
-                </div>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-black font-mono text-indigo-400 tracking-tight tabular-nums">
+              <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-3.5">
+                <span className="text-xs text-slate-500 dark:text-zinc-400 block mb-1">
+                  Projected RUL
+                </span>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-2xl font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
                     {activePrediction.rul.estimatedDays}
                   </span>
-                  <span className="text-xs text-slate-300 font-bold font-mono">days</span>
+                  <span className="text-xs text-slate-500 dark:text-zinc-400">days</span>
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1 font-mono">
-                  Interval: [{activePrediction.rul.lowerBound} – {activePrediction.rul.upperBound} d]
+                <p className="text-[11px] text-slate-500 dark:text-zinc-500 font-mono mt-0.5">
+                  [{activePrediction.rul.lowerBound}–{activePrediction.rul.upperBound} d]
                 </p>
               </div>
             </div>
 
-            {/* AreaChart Trajectory (exact RealTimeHealthMonitor chart) */}
-            <div className="bg-[#090e1a] rounded-xl border border-slate-800/90 p-4 md:p-5 shadow-inner">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-800">
-                <div className="flex items-center gap-2">
-                  <Cpu size={15} className="text-blue-400" />
-                  <span className="text-xs font-bold text-slate-200 uppercase tracking-wide">
-                    Dataset Health & Anomaly Trajectory ({result.returnedRows} Evaluated Rows)
+            <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                  Dataset Health & Risk Trajectory ({result.returnedRows} rows)
+                </span>
+                <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-zinc-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-0.5 bg-emerald-500 inline-block" />
+                    Health (%)
                   </span>
-                </div>
-                <div className="flex items-center gap-5 text-xs font-mono">
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 h-1.5 rounded-full bg-emerald-400" />
-                    <span className="text-slate-300 font-medium">Health Index (%)</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 h-1.5 rounded-full bg-rose-400" />
-                    <span className="text-slate-300 font-medium">Anomaly / Risk (%)</span>
-                  </div>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-0.5 bg-red-500 inline-block" />
+                    Risk (%)
+                  </span>
                 </div>
               </div>
 
-              <div className="h-72 w-full">
+              <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={trajectoryData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <AreaChart data={trajectoryData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
                     <defs>
                       <linearGradient id="csvHealthGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={isLight ? 0.18 : 0.22} />
                         <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
                       </linearGradient>
                       <linearGradient id="csvRiskGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.35} />
-                        <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="#ef4444" stopOpacity={isLight ? 0.16 : 0.2} />
+                        <stop offset="95%" stopColor="#ef4444" stopOpacity={0.0} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
                     <XAxis
                       dataKey="time"
-                      stroke="#64748b"
+                      stroke={tickStroke}
                       fontSize={10}
                       tickLine={false}
-                      axisLine={{ stroke: '#334155' }}
+                      axisLine={{ stroke: axisStroke }}
                       interval="preserveStartEnd"
                       fontFamily="'JetBrains Mono', monospace"
                     />
                     <YAxis
                       domain={[0, 100]}
-                      stroke="#64748b"
+                      stroke={tickStroke}
                       fontSize={10}
                       tickLine={false}
-                      axisLine={{ stroke: '#334155' }}
+                      axisLine={{ stroke: axisStroke }}
                       ticks={[0, 20, 40, 60, 80, 100]}
                       unit="%"
                       fontFamily="'JetBrains Mono', monospace"
@@ -717,21 +781,20 @@ export function CustomDatasetUpload(): React.ReactElement {
                         if (!active || !payload || !payload.length) return null;
                         const pt = payload[0].payload;
                         return (
-                          <div className="bg-[#0b101d] border border-slate-700 rounded-xl p-3 shadow-2xl text-xs backdrop-blur-md">
-                            <p className="text-slate-400 mb-2 font-mono text-[11px] border-b border-slate-800 pb-1 flex items-center justify-between gap-4">
-                              <span>ROW #{pt.rowIndex} ({pt.operatingMode}):</span>
-                              <span className="text-slate-200">{pt.time}</span>
+                          <div className="bg-white dark:bg-[#161a22] border border-slate-200 dark:border-zinc-700 rounded-md p-2.5 text-xs shadow-lg">
+                            <p className="text-slate-500 dark:text-zinc-400 font-mono text-[11px] mb-1.5 border-b border-slate-100 dark:border-zinc-800 pb-1">
+                              Row #{pt.rowIndex} ({pt.operatingMode}) · {pt.time}
                             </p>
-                            <div className="space-y-1.5 font-mono">
-                              <p className="text-emerald-400 font-bold flex items-center justify-between gap-5">
-                                <span>Health Index:</span>
+                            <div className="space-y-1 font-mono">
+                              <p className="text-emerald-700 dark:text-emerald-400 flex justify-between gap-4">
+                                <span>Health:</span>
                                 <span>{pt.healthScore}%</span>
                               </p>
-                              <p className="text-rose-400 font-bold flex items-center justify-between gap-5">
-                                <span>Risk Index:</span>
+                              <p className="text-red-700 dark:text-red-400 flex justify-between gap-4">
+                                <span>Risk:</span>
                                 <span>{pt.anomalyRisk}%</span>
                               </p>
-                              <p className="text-amber-400 font-bold flex items-center justify-between gap-5">
+                              <p className="text-amber-700 dark:text-amber-400 flex justify-between gap-4">
                                 <span>Failure Prob:</span>
                                 <span>{pt.failureProbPct}%</span>
                               </p>
@@ -740,13 +803,13 @@ export function CustomDatasetUpload(): React.ReactElement {
                         );
                       }}
                     />
-                    <ReferenceLine y={80} stroke="#10b981" strokeDasharray="3 3" strokeOpacity={0.4} />
-                    <ReferenceLine y={60} stroke="#f59e0b" strokeDasharray="3 3" strokeOpacity={0.4} />
+                    <ReferenceLine y={80} stroke="#059669" strokeDasharray="3 3" strokeOpacity={0.4} />
+                    <ReferenceLine y={60} stroke="#d97706" strokeDasharray="3 3" strokeOpacity={0.4} />
                     <Area
                       type="monotone"
                       dataKey="healthScore"
-                      stroke="#10b981"
-                      strokeWidth={2.5}
+                      stroke={isLight ? '#059669' : '#10b981'}
+                      strokeWidth={1.75}
                       fillOpacity={1}
                       fill="url(#csvHealthGrad)"
                       isAnimationActive={false}
@@ -754,8 +817,8 @@ export function CustomDatasetUpload(): React.ReactElement {
                     <Area
                       type="monotone"
                       dataKey="anomalyRisk"
-                      stroke="#f43f5e"
-                      strokeWidth={2}
+                      stroke={isLight ? '#dc2626' : '#ef4444'}
+                      strokeWidth={1.5}
                       fillOpacity={1}
                       fill="url(#csvRiskGrad)"
                       isAnimationActive={false}
@@ -763,150 +826,87 @@ export function CustomDatasetUpload(): React.ReactElement {
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
-
-              {/* Tri-Signal Consensus Indicators (exact RealTimeHealthMonitor cards) */}
-              {activePrediction.signals && (
-                <div className="mt-5 pt-4 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs">
-                  <div className="industrial-card rounded-xl p-3 border border-slate-800">
-                    <div className="flex items-center justify-between text-slate-400 mb-1.5">
-                      <span className="font-bold text-[11px] uppercase tracking-wide">1. Feature Classifier (XGBoost)</span>
-                      <span className="text-[10px] text-blue-400 font-mono font-semibold">SIGNAL</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-200 font-bold">
-                        {activePrediction.signals.xgboost?.triggered ? 'Anomaly Triggered' : 'Healthy Operation'}
-                      </span>
-                      <span className="text-slate-400 font-mono text-[11px]">
-                        p = {activePrediction.signals.xgboost?.probability?.toFixed(3)}
-                      </span>
-                    </div>
-                    <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2.5 overflow-hidden">
-                      <div
-                        className="bg-blue-500 h-1.5 rounded-full transition-all duration-300"
-                        style={{ width: `${Math.max(5, (1 - (activePrediction.signals.xgboost?.probability ?? 0.05)) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="industrial-card rounded-xl p-3 border border-slate-800">
-                    <div className="flex items-center justify-between text-slate-400 mb-1.5">
-                      <span className="font-bold text-[11px] uppercase tracking-wide">2. Outlier Signal (IsoForest)</span>
-                      <span className="text-[10px] text-amber-400 font-mono font-semibold">ANOMALY</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-200 font-bold">
-                        {activePrediction.signals.isolationForest?.triggered ? 'Outlier Detected' : 'Nominal Distribution'}
-                      </span>
-                      <span className="text-slate-400 font-mono text-[11px]">
-                        risk = {activePrediction.signals.isolationForest?.anomalyRisk?.toFixed(1)}%
-                      </span>
-                    </div>
-                    <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2.5 overflow-hidden">
-                      <div
-                        className="bg-amber-500 h-1.5 rounded-full transition-all duration-300"
-                        style={{ width: `${Math.min(100, Math.max(5, activePrediction.signals.isolationForest?.anomalyRisk ?? 12))}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="industrial-card rounded-xl p-3 border border-slate-800">
-                    <div className="flex items-center justify-between text-slate-400 mb-1.5">
-                      <span className="font-bold text-[11px] uppercase tracking-wide">3. Temporal Error (Bi-LSTM)</span>
-                      <span className="text-[10px] text-emerald-400 font-mono font-semibold">RECON</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-200 font-bold">
-                        {activePrediction.signals.lstm?.triggered ? 'Temporal Drift' : 'Stable Dynamics'}
-                      </span>
-                      <span className="text-slate-400 font-mono text-[11px]">
-                        p = {activePrediction.signals.lstm?.probability?.toFixed(3)}
-                      </span>
-                    </div>
-                    <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2.5 overflow-hidden">
-                      <div
-                        className="bg-emerald-500 h-1.5 rounded-full transition-all duration-300"
-                        style={{ width: `${Math.max(5, (1 - (activePrediction.signals.lstm?.probability ?? 0.03)) * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
 
-          {/* ── 3. Health Score + RUL + Operational Telemetry Stats (exact EquipmentDetails 3-col grid) */}
+          {/* Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="industrial-card rounded-2xl border border-slate-800/80 p-5 flex flex-col items-center justify-center text-center shadow-lg">
-              <div className="flex items-center gap-1.5 mb-3">
-                <p className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
-                  Telemetry Health Index
-                </p>
-                <span className="text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded px-1.5 py-0.5">
-                  AI MODEL
-                </span>
-              </div>
+            <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 flex flex-col items-center justify-center text-center">
+              <p className="text-xs font-medium text-slate-500 dark:text-zinc-400 mb-3">
+                Health Index
+              </p>
               <HealthScoreCard score={currentScore} size="lg" />
-              <div className="mt-4 pt-3 border-t border-slate-800/80 w-full flex items-center justify-between text-xs font-mono">
-                <span className="text-slate-500">OPERATIONAL STATE:</span>
-                <span className={clsx(
-                  currentScore >= 80 ? 'text-emerald-400' :
-                  currentScore >= 60 ? 'text-amber-400' : 'text-rose-400',
-                  'font-bold uppercase tracking-wider',
-                )}>
-                  {activePrediction.healthStatus ?? (currentScore >= 80 ? 'Optimal' : currentScore >= 60 ? 'Warning' : 'Critical')}
+              <div className="mt-4 pt-3 border-t border-slate-200 dark:border-zinc-800 w-full flex items-center justify-between text-xs">
+                <span className="text-slate-500 dark:text-zinc-500">Status</span>
+                <span
+                  className={clsx(
+                    'font-medium',
+                    currentScore >= 80
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : currentScore >= 60
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-red-700 dark:text-red-400'
+                  )}
+                >
+                  {activePrediction.healthStatus ??
+                    (currentScore >= 80 ? 'Healthy' : currentScore >= 60 ? 'Warning' : 'Critical')}
                 </span>
               </div>
             </div>
 
             <RULCard rul={activePrediction.rul} isRealModel={true} />
 
-            <div className="industrial-card rounded-2xl border border-slate-800/80 p-5 space-y-3 shadow-lg flex flex-col justify-between">
-              <p className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider border-b border-slate-800/80 pb-2">
-                Operational Telemetry Stats
+            <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 flex flex-col justify-between">
+              <p className="text-xs font-semibold text-slate-700 dark:text-zinc-300 pb-2.5 border-b border-slate-200 dark:border-zinc-800">
+                Dataset Summary
               </p>
-              <div className="space-y-2.5">
-                <QuickStat label="Active Alarm Flags" value={result.alerts.length} danger={result.alerts.length > 0} />
-                <QuickStat label="Total Rows Analyzed" value={result.rowCount.toLocaleString()} />
-                <QuickStat label="Predicted Failures" value={`${result.predictedFailures} (${result.failureRate}%)`} danger={result.predictedFailures > 0} />
-                <QuickStat label="Normal Operations" value={result.normalCount.toLocaleString()} />
+              <div className="space-y-1.5 mt-2">
                 <QuickStat
-                  label="Ignored Extra Columns"
+                  label="Flagged Alerts"
+                  value={result.alerts.length}
+                  danger={result.alerts.length > 0}
+                />
+                <QuickStat label="Rows Analyzed" value={result.rowCount.toLocaleString()} />
+                <QuickStat
+                  label="Predicted Failures"
+                  value={`${result.predictedFailures} (${result.failureRate}%)`}
+                  danger={result.predictedFailures > 0}
+                />
+                <QuickStat label="Normal Rows" value={result.normalCount.toLocaleString()} />
+                <QuickStat
+                  label="Ignored Columns"
                   value={result.ignoredColumns.length > 0 ? result.ignoredColumns.join(', ') : 'None'}
                 />
               </div>
             </div>
           </div>
 
-          {/* ── // 01 Active Alerts & Safety Flags (exact AlertPanel component) */}
+          {/* Alerts */}
           <section aria-label="Active alerts">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono text-cyan-400 font-bold">// 01</span>
-                <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
-                  Active Alerts & Safety Flags
-                </h2>
-                {result.alerts.length > 0 && (
-                  <span className="ml-1 px-1.5 py-0.2 bg-rose-500/20 text-rose-400 text-[10px] font-mono font-bold rounded border border-rose-500/30">
-                    {result.alerts.length} FLAGGED
-                  </span>
-                )}
-              </div>
+            <div className="flex items-center gap-2 mb-3">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                Flagged Failure Alerts
+              </h2>
+              {result.alerts.length > 0 && (
+                <span className="px-1.5 py-0.5 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 text-[11px] font-mono rounded border border-red-200 dark:border-red-500/25">
+                  {result.alerts.length}
+                </span>
+              )}
             </div>
             <AlertPanel alerts={result.alerts} equipmentId="CSV-DATASET" showActions={false} />
           </section>
 
-          {/* ── // 02 Sensor Telemetry Array (6-col SensorCard-style with sparklines) */}
+          {/* Sensor Cards */}
           {activeSensorRow && (
             <section aria-label="Sensor telemetry array">
               <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-mono text-cyan-400 font-bold">// 02</span>
-                  <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
-                    CSV Sensor Telemetry Array
-                  </h2>
-                </div>
-                <span className="text-[11px] font-mono text-slate-400">
-                  SOURCE: <span className="text-emerald-400">{inspectedRow ? `ROW #${inspectedRow.rowIndex}` : `LATEST ROW (#${activeSensorRow.rowIndex})`}</span>
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  CSV Sensor Snapshot
+                </h2>
+                <span className="text-xs font-mono text-slate-500 dark:text-zinc-400">
+                  {inspectedRow
+                    ? `Row #${inspectedRow.rowIndex}`
+                    : `Latest row (#${activeSensorRow.rowIndex})`}
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -914,13 +914,16 @@ export function CustomDatasetUpload(): React.ReactElement {
                   const series = result.predictions
                     .map((r) => r.sensors[spec.key])
                     .filter((v): v is number => v !== null && !Number.isNaN(v));
-                  const val = activeSensorRow.sensors[spec.key] ?? (series.length ? series[series.length - 1] : 0);
+                  const val =
+                    activeSensorRow.sensors[spec.key] ??
+                    (series.length ? series[series.length - 1] : 0);
                   const status = getSensorStatus(val, {
                     warning: spec.warningThreshold,
                     critical: spec.criticalThreshold,
                   });
                   const colors = SENSOR_STATUS_COLORS[status];
-                  const sparkColor = status === 'healthy' ? '#10b981' : status === 'warning' ? '#f59e0b' : '#ef4444';
+                  const sparkColor =
+                    status === 'healthy' ? '#2563eb' : status === 'warning' ? '#d97706' : '#dc2626';
                   const sparkData = series.slice(-24).map((v) => ({ v }));
 
                   let trend: 'up' | 'down' | 'stable' = 'stable';
@@ -930,62 +933,75 @@ export function CustomDatasetUpload(): React.ReactElement {
                     if (curr > prev * 1.02) trend = 'up';
                     else if (curr < prev * 0.98) trend = 'down';
                   }
-                  const TrendIcon = trend === 'up' ? TrendingUp : trend === 'down' ? TrendingDown : Minus;
+                  const TrendIcon =
+                    trend === 'up' ? TrendingUp : trend === 'down' ? TrendingDown : Minus;
 
                   return (
                     <div
                       key={spec.key}
                       className={clsx(
-                        'industrial-card rounded-xl border p-4 flex flex-col justify-between transition-all duration-200 shadow-md',
-                        colors.bg,
+                        'rounded-lg border p-3.5 flex flex-col justify-between transition-colors',
+                        colors.border
                       )}
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <span className="text-[11px] text-slate-400 font-bold uppercase tracking-wider truncate">
+                          <span className="text-xs text-slate-500 dark:text-zinc-400 font-medium truncate">
                             {spec.label}
                           </span>
                           <TrendIcon
                             size={13}
                             className={clsx(
-                              trend === 'up' ? (status === 'healthy' ? 'text-emerald-400' : 'text-red-400') :
-                              trend === 'down' ? 'text-emerald-400' : 'text-slate-500',
+                              trend === 'up'
+                                ? status === 'healthy'
+                                  ? 'text-slate-400 dark:text-zinc-400'
+                                  : 'text-red-600 dark:text-red-400'
+                                : trend === 'down'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-slate-300 dark:text-zinc-600'
                             )}
                           />
                         </div>
-                        <div className="flex items-baseline gap-1.5 my-1">
-                          <span className={clsx('text-2xl font-black font-mono tracking-tight tabular-nums', colors.text)}>
+                        <div className="flex items-baseline gap-1 my-1">
+                          <span
+                            className={clsx('text-xl font-semibold font-mono tabular-nums', colors.text)}
+                          >
                             {val.toFixed(spec.decimalPlaces)}
                           </span>
-                          <span className="text-xs font-mono text-slate-400 font-semibold">{spec.unit}</span>
+                          <span className="text-xs font-mono text-slate-500 dark:text-zinc-500">
+                            {spec.unit}
+                          </span>
                         </div>
-                        <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400 mt-1">
-                          <span>Warn: {spec.warningThreshold}</span>
-                          <span className="text-slate-700">|</span>
-                          <span>Crit: {spec.criticalThreshold}</span>
+                        <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-zinc-500 mt-1">
+                          <span>W: {spec.warningThreshold}</span>
+                          <span className="text-slate-300 dark:text-zinc-700">·</span>
+                          <span>C: {spec.criticalThreshold}</span>
                         </div>
                       </div>
 
                       <div>
                         {sparkData.length > 0 && (
-                          <div className="h-8 -mx-1 my-2">
+                          <div className="h-7 -mx-1 my-2">
                             <ResponsiveContainer width="100%" height="100%">
                               <LineChart data={sparkData}>
-                                <Line type="monotone" dataKey="v" stroke={sparkColor} strokeWidth={1.5} dot={false} isAnimationActive={false} />
+                                <Line
+                                  type="monotone"
+                                  dataKey="v"
+                                  stroke={sparkColor}
+                                  strokeWidth={1.5}
+                                  dot={false}
+                                  isAnimationActive={false}
+                                />
                               </LineChart>
                             </ResponsiveContainer>
                           </div>
                         )}
-                        <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-[10px]">
-                          <span className={clsx('flex items-center gap-1 font-semibold uppercase font-mono', colors.text)}>
-                            <span className={clsx('w-1.5 h-1.5 rounded-full', {
-                              'bg-emerald-400': status === 'healthy',
-                              'bg-amber-400': status === 'warning',
-                              'bg-red-400': status === 'critical',
-                            })} />
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-zinc-800/80 text-[11px]">
+                          <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-zinc-400 capitalize">
+                            <span className={clsx('w-1.5 h-1.5 rounded-full', colors.dot)} />
                             {status}
                           </span>
-                          <span className="text-slate-400 font-mono">CSV</span>
+                          <span className="text-slate-400 dark:text-zinc-500 font-mono">CSV</span>
                         </div>
                       </div>
                     </div>
@@ -995,21 +1011,18 @@ export function CustomDatasetUpload(): React.ReactElement {
             </section>
           )}
 
-          {/* ── // 03 Historical Sensor Trends & Tolerance Envelopes (matching SensorChart) */}
+          {/* Sensor Trend Charts */}
           <section aria-label="Sensor trend charts">
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono text-cyan-400 font-bold">// 03</span>
-                <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
-                  Sensor Trends & Tolerance Envelopes
-                </h2>
-              </div>
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                Sensor Series
+              </h2>
               <button
                 type="button"
                 onClick={() => setShowAllCharts((v) => !v)}
-                className="text-[11px] font-mono text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                className="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 cursor-pointer"
               >
-                {showAllCharts ? 'PARAM METRIC CHANNELS (TOP 4)' : `SHOW ALL ${CSV_SENSOR_SPECS.length} CHANNELS`}
+                {showAllCharts ? 'Show top 4 channels' : `Show all ${CSV_SENSOR_SPECS.length} channels`}
               </button>
             </div>
 
@@ -1019,80 +1032,95 @@ export function CustomDatasetUpload(): React.ReactElement {
                   .map((r) => r.sensors[spec.key])
                   .filter((v): v is number => v !== null && !Number.isNaN(v));
                 const cur = values.length ? values[values.length - 1] : 0;
-                const avg = values.length ? +(values.reduce((a, b) => a + b, 0) / values.length).toFixed(2) : 0;
+                const avg = values.length
+                  ? +(values.reduce((a, b) => a + b, 0) / values.length).toFixed(2)
+                  : 0;
                 const min = values.length ? +Math.min(...values).toFixed(2) : 0;
                 const max = values.length ? +Math.max(...values).toFixed(2) : 0;
                 const strokeColor =
-                  cur >= spec.criticalThreshold ? '#f87171' :
-                  cur >= spec.warningThreshold ? '#fbbf24' : '#60a5fa';
+                  cur >= spec.criticalThreshold
+                    ? isLight ? '#dc2626' : '#ef4444'
+                    : cur >= spec.warningThreshold
+                    ? isLight ? '#d97706' : '#f59e0b'
+                    : isLight ? '#2563eb' : '#3b82f6';
 
                 const chartRows = result.predictions.map((r) => ({
-                  displayTime: r.timestamp ? r.timestamp.slice(11, 19) || `#${r.rowIndex}` : `#${r.rowIndex}`,
+                  displayTime: r.timestamp
+                    ? r.timestamp.slice(11, 19) || `#${r.rowIndex}`
+                    : `#${r.rowIndex}`,
                   value: r.sensors[spec.key],
                 }));
 
                 return (
-                  <div key={spec.key} className="industrial-card rounded-2xl border border-slate-800/80 p-5 shadow-lg">
-                    <div className="flex items-center justify-between mb-4 gap-4 flex-wrap">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">{spec.label}</h3>
-                          <span className="text-[10px] font-mono text-cyan-400 bg-cyan-950/40 border border-cyan-800/50 rounded px-1.5 py-0.2">
-                            CSV SERIES
-                          </span>
-                        </div>
-                        <p className="text-[11px] font-mono text-slate-400 mt-1">
-                          CUR: <span className="text-slate-100 font-semibold">{cur.toFixed(spec.decimalPlaces)} {spec.unit}</span>
-                          {' '}· AVG: <span className="text-slate-300">{avg}</span>
-                          {' '}· MIN: <span className="text-slate-300">{min}</span>
-                          {' '}· MAX: <span className="text-slate-300">{max}</span>
-                        </p>
-                      </div>
+                  <div
+                    key={spec.key}
+                    className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-4"
+                  >
+                    <div className="mb-3">
+                      <h3 className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+                        {spec.label}
+                      </h3>
+                      <p className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 mt-0.5 tabular-nums">
+                        Cur{' '}
+                        <span className="text-slate-900 dark:text-zinc-100 font-medium">
+                          {cur.toFixed(spec.decimalPlaces)} {spec.unit}
+                        </span>
+                        {' · '}Avg {avg}
+                        {' · '}Min {min}
+                        {' · '}Max {max}
+                      </p>
                     </div>
 
                     <div className="h-44">
                       <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={chartRows} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <LineChart data={chartRows} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
                           <XAxis
                             dataKey="displayTime"
-                            tick={{ fontSize: 10, fill: '#64748b' }}
+                            tick={{ fontSize: 10, fill: tickStroke }}
                             tickLine={false}
-                            axisLine={{ stroke: '#1e293b' }}
+                            axisLine={{ stroke: axisStroke }}
                             interval="preserveStartEnd"
                           />
                           <YAxis
-                            tick={{ fontSize: 10, fill: '#64748b' }}
+                            tick={{ fontSize: 10, fill: tickStroke }}
                             tickLine={false}
-                            axisLine={{ stroke: '#1e293b' }}
+                            axisLine={{ stroke: axisStroke }}
                             width={48}
                             tickFormatter={(v) => `${v}${spec.unit ? ` ${spec.unit}` : ''}`}
                           />
                           <Tooltip
-                            contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '8px', fontSize: 12 }}
-                            labelStyle={{ color: '#94a3b8' }}
-                            itemStyle={{ color: '#e2e8f0' }}
-                            formatter={(v: any) => [`${v ?? 'imputed'} ${spec.unit}`, spec.label]}
+                            contentStyle={{
+                              backgroundColor: isLight ? '#ffffff' : '#161a22',
+                              border: `1px solid ${isLight ? '#cbd5e1' : '#27272a'}`,
+                              borderRadius: '6px',
+                              fontSize: 12,
+                            }}
+                            labelStyle={{ color: isLight ? '#475569' : '#a1a1aa' }}
+                            itemStyle={{ color: isLight ? '#0f172a' : '#f4f4f5' }}
+                            formatter={(v: unknown) => [`${v ?? 'imputed'} ${spec.unit}`, spec.label]}
                           />
                           <ReferenceLine
                             y={spec.warningThreshold}
-                            stroke="#fbbf24"
+                            stroke="#d97706"
                             strokeDasharray="4 4"
                             strokeWidth={1}
-                            label={{ value: 'Warn', position: 'insideTopRight', fontSize: 10, fill: '#fbbf24' }}
+                            strokeOpacity={0.65}
+                            label={{ value: 'Warn', position: 'insideTopRight', fontSize: 10, fill: '#d97706' }}
                           />
                           <ReferenceLine
                             y={spec.criticalThreshold}
-                            stroke="#f87171"
+                            stroke="#dc2626"
                             strokeDasharray="4 4"
                             strokeWidth={1}
-                            label={{ value: 'Crit', position: 'insideTopRight', fontSize: 10, fill: '#f87171' }}
+                            strokeOpacity={0.65}
+                            label={{ value: 'Crit', position: 'insideTopRight', fontSize: 10, fill: '#dc2626' }}
                           />
                           <Line
                             type="monotone"
                             dataKey="value"
                             stroke={strokeColor}
-                            strokeWidth={2}
+                            strokeWidth={1.75}
                             dot={false}
                             connectNulls
                             activeDot={{ r: 3, fill: strokeColor }}
@@ -1107,84 +1135,96 @@ export function CustomDatasetUpload(): React.ReactElement {
             </div>
           </section>
 
-          {/* ── // 04 Inference Engine & Fault Diagnostic (exact PredictionPanel) */}
+          {/* Fault Diagnostics */}
           <section aria-label="Anomaly detection and fault diagnosis">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono text-cyan-400 font-bold">// 04</span>
-                <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
-                  Inference Engine & Fault Diagnostic
-                </h2>
-              </div>
-            </div>
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-3">
+              ML Diagnostics
+            </h2>
             <PredictionPanel prediction={activePrediction} />
           </section>
 
-          {/* ── // 05 Per-Row Batch Predictions & Operating Mode Breakdown ── */}
-          <section aria-label="Per-row CSV predictions" className="space-y-4">
+          {/* Per-Row Table & Mode Breakdown */}
+          <section aria-label="Per-row CSV predictions" className="space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono text-cyan-400 font-bold">// 05</span>
-                <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
-                  Per-Row Predictions & Operating Mode Matrix
-                </h2>
-              </div>
-              <span className="text-[11px] font-mono text-slate-400">
-                Click any row to inspect its instrument readings above
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                Per-Row Predictions
+              </h2>
+              <span className="text-xs text-slate-500 dark:text-zinc-500">
+                Select any row to inspect above
               </span>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              {/* Operating Mode Breakdown */}
-              <div className="industrial-card rounded-2xl border border-slate-800/80 p-5 shadow-lg lg:col-span-4">
-                <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200 mb-4">
-                  Predictions by Operating Mode
+              <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-4 lg:col-span-4">
+                <h3 className="text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-4">
+                  By Operating Mode
                 </h3>
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={result.summary.operatingModeBreakdown} margin={{ top: 5, right: 8, left: -20, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                      <XAxis dataKey="mode" tick={{ fontSize: 10, fill: '#94a3b8' }} />
-                      <YAxis tick={{ fontSize: 10, fill: '#64748b' }} allowDecimals={false} />
-                      <Tooltip contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '8px', fontSize: 12 }} />
+                    <BarChart
+                      data={result.summary.operatingModeBreakdown}
+                      margin={{ top: 5, right: 8, left: -20, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+                      <XAxis dataKey="mode" tick={{ fontSize: 10, fill: tickStroke }} />
+                      <YAxis tick={{ fontSize: 10, fill: tickStroke }} allowDecimals={false} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: isLight ? '#ffffff' : '#161a22',
+                          border: `1px solid ${isLight ? '#cbd5e1' : '#27272a'}`,
+                          borderRadius: '6px',
+                          fontSize: 12,
+                        }}
+                        labelStyle={{ color: isLight ? '#475569' : '#a1a1aa' }}
+                        itemStyle={{ color: isLight ? '#0f172a' : '#f4f4f5' }}
+                      />
                       <Legend />
                       <Bar dataKey="normal" stackId="a" name="Normal" fill="#10b981" isAnimationActive={false} />
-                      <Bar dataKey="failures" stackId="a" name="Failures" fill="#ef4444" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Bar
+                        dataKey="failures"
+                        stackId="a"
+                        name="Failures"
+                        fill="#ef4444"
+                        radius={[3, 3, 0, 0]}
+                        isAnimationActive={false}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
               </div>
 
-              {/* Per-Row Predictions Table */}
-              <div className="industrial-card rounded-2xl border border-slate-800/90 p-5 shadow-xl space-y-4 lg:col-span-8">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
+              <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-4 space-y-3 lg:col-span-8">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <h3 className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
                     Row Predictions ({filteredRows.length} / {result.returnedRows})
                   </h3>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="relative">
-                      <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <Search
+                        size={13}
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
+                      />
                       <input
                         type="search"
                         value={rowSearch}
                         onChange={(e) => setRowSearch(e.target.value)}
                         placeholder="Filter row, mode, rule…"
-                        className="bg-slate-950 border border-slate-700/80 text-slate-200 rounded-lg pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:border-blue-500"
+                        className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 rounded-md pl-8 pr-3 py-1 text-xs focus:outline-none focus:border-blue-500"
                       />
                     </div>
 
-                    <div className="flex bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-[11px] font-mono">
+                    <div className="flex bg-slate-100 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-0.5 text-[11px]">
                       {(['all', 'failures', 'normal'] as const).map((tab) => (
                         <button
                           key={tab}
                           type="button"
                           onClick={() => setRowFilter(tab)}
                           className={clsx(
-                            'px-2.5 py-1 rounded-md capitalize transition-colors cursor-pointer',
+                            'px-2.5 py-1 rounded capitalize transition-colors cursor-pointer',
                             rowFilter === tab
-                              ? 'bg-blue-600 text-white font-bold'
-                              : 'text-slate-400 hover:text-slate-200',
+                              ? 'bg-white text-slate-900 shadow-xs font-medium dark:bg-zinc-800 dark:text-zinc-100'
+                              : 'text-slate-500 hover:text-slate-800 dark:text-zinc-500 dark:hover:text-zinc-300'
                           )}
                         >
                           {tab}
@@ -1194,19 +1234,19 @@ export function CustomDatasetUpload(): React.ReactElement {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto max-h-[340px] overflow-y-auto rounded-xl border border-slate-800">
+                <div className="overflow-x-auto max-h-[340px] overflow-y-auto rounded-md border border-slate-200 dark:border-zinc-800">
                   <table className="w-full text-left border-collapse text-xs">
-                    <thead className="bg-slate-950 sticky top-0 z-10 border-b border-slate-800 text-[10px] font-mono uppercase text-slate-400">
+                    <thead className="bg-slate-50 dark:bg-[#161a22] sticky top-0 z-10 border-b border-slate-200 dark:border-zinc-800 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
                       <tr>
-                        <th className="py-2.5 px-3">Row</th>
-                        <th className="py-2.5 px-3">Mode</th>
-                        <th className="py-2.5 px-3">Health</th>
-                        <th className="py-2.5 px-3">Prob</th>
-                        <th className="py-2.5 px-3">Prediction</th>
-                        <th className="py-2.5 px-3">Decision Rule</th>
+                        <th className="py-2 px-3">Row</th>
+                        <th className="py-2 px-3">Mode</th>
+                        <th className="py-2 px-3">Health</th>
+                        <th className="py-2 px-3">Prob</th>
+                        <th className="py-2 px-3">Prediction</th>
+                        <th className="py-2 px-3">Decision Rule</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800/60 font-mono">
+                    <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/70 font-mono">
                       {filteredRows.map((row) => {
                         const isSelected = selectedRowIndex === row.rowIndex;
                         return (
@@ -1216,46 +1256,57 @@ export function CustomDatasetUpload(): React.ReactElement {
                             className={clsx(
                               'cursor-pointer transition-colors',
                               isSelected
-                                ? 'bg-indigo-500/20'
+                                ? 'bg-blue-50 dark:bg-blue-500/15'
                                 : row.predictedFailure === 1
-                                ? 'bg-rose-950/15 hover:bg-rose-950/30'
-                                : 'hover:bg-slate-900/60',
+                                ? 'bg-red-50/70 hover:bg-red-50 dark:bg-red-500/5 dark:hover:bg-red-500/10'
+                                : 'hover:bg-slate-50 dark:hover:bg-zinc-800/40'
                             )}
                           >
-                            <td className="py-2 px-3 text-slate-300">
+                            <td className="py-2 px-3 text-slate-700 dark:text-zinc-300">
                               #{row.rowIndex}
                               {row.timestamp && (
-                                <span className="block text-[10px] text-slate-500">
+                                <span className="block text-[10px] text-slate-400 dark:text-zinc-500">
                                   {row.timestamp.slice(0, 19).replace('T', ' ')}
                                 </span>
                               )}
                             </td>
                             <td className="py-2 px-3">
-                              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] uppercase">
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#161a22] border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 text-[11px]">
                                 {row.operatingMode}
                               </span>
                             </td>
                             <td className="py-2 px-3">
-                              <span className={clsx(
-                                'font-bold',
-                                row.healthScore >= 80 ? 'text-emerald-400' : row.healthScore >= 60 ? 'text-amber-400' : 'text-rose-400',
-                              )}>
+                              <span
+                                className={clsx(
+                                  'font-medium tabular-nums',
+                                  row.healthScore >= 80
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : row.healthScore >= 60
+                                    ? 'text-amber-700 dark:text-amber-400'
+                                    : 'text-red-700 dark:text-red-400'
+                                )}
+                              >
                                 {row.healthScore.toFixed(1)}%
                               </span>
                             </td>
-                            <td className="py-2 px-3 text-slate-200">{(row.probability * 100).toFixed(1)}%</td>
+                            <td className="py-2 px-3 text-slate-700 dark:text-zinc-200 tabular-nums">
+                              {(row.probability * 100).toFixed(1)}%
+                            </td>
                             <td className="py-2 px-3">
                               {row.predictedFailure === 1 ? (
-                                <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold">
-                                  FAILURE (1)
+                                <span className="px-2 py-0.5 rounded bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-500/25 text-[11px] font-sans font-medium">
+                                  Failure
                                 </span>
                               ) : (
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
-                                  NORMAL (0)
+                                <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/25 text-[11px] font-sans font-medium">
+                                  Normal
                                 </span>
                               )}
                             </td>
-                            <td className="py-2 px-3 text-[11px] text-slate-400 font-sans max-w-xs truncate" title={row.decisionRule}>
+                            <td
+                              className="py-2 px-3 text-[11px] text-slate-600 dark:text-zinc-400 font-sans max-w-xs truncate"
+                              title={row.decisionRule}
+                            >
                               {row.decisionRule}
                             </td>
                           </tr>
@@ -1263,7 +1314,7 @@ export function CustomDatasetUpload(): React.ReactElement {
                       })}
                       {filteredRows.length === 0 && (
                         <tr>
-                          <td colSpan={6} className="py-8 text-center text-slate-500 font-sans">
+                          <td colSpan={6} className="py-8 text-center text-slate-400 dark:text-zinc-500 font-sans">
                             No rows match the active filter.
                           </td>
                         </tr>
@@ -1280,11 +1331,24 @@ export function CustomDatasetUpload(): React.ReactElement {
   );
 }
 
-function QuickStat({ label, value, danger }: { label: string; value: string | number; danger?: boolean }) {
+function QuickStat({
+  label,
+  value,
+  danger,
+}: {
+  label: string;
+  value: string | number;
+  danger?: boolean;
+}) {
   return (
-    <div className="flex items-center justify-between text-xs py-1 border-b border-slate-800/40 last:border-0 gap-3">
-      <span className="font-mono text-slate-400 flex-shrink-0">{label}</span>
-      <span className={clsx('font-mono font-bold tabular-nums text-right truncate', danger ? 'text-rose-400' : 'text-slate-200')}>
+    <div className="flex items-center justify-between text-xs py-1.5 border-b border-slate-100 dark:border-zinc-800/60 last:border-0 gap-3">
+      <span className="text-slate-500 dark:text-zinc-400 flex-shrink-0">{label}</span>
+      <span
+        className={clsx(
+          'font-mono font-medium tabular-nums text-right truncate',
+          danger ? 'text-red-700 dark:text-red-400' : 'text-slate-800 dark:text-zinc-200'
+        )}
+      >
         {value}
       </span>
     </div>

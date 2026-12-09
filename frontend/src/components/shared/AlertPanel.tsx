@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, XCircle, CheckCircle, ChevronRight } from 'lucide-react';
+import { AlertTriangle, XCircle, CheckCircle2, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { Alert } from '../../types';
 import { StatusBadge } from './StatusBadge';
@@ -19,13 +19,9 @@ interface AlertPanelProps {
 const SEVERITY_ICONS = {
   critical: XCircle,
   warning:  AlertTriangle,
-  info:     CheckCircle,
+  info:     CheckCircle2,
 };
 
-/**
- * AlertPanel — filterable alert list with acknowledge/resolve actions.
- * Can be used inline on equipment detail page or as full page list.
- */
 export function AlertPanel({
   alerts,
   equipmentId,
@@ -39,90 +35,116 @@ export function AlertPanel({
 
   if (displayed.length === 0) {
     return (
-      <div className={clsx('industrial-card rounded-2xl border border-slate-800/80 p-8 text-center', className)}>
-        <CheckCircle size={32} className="text-emerald-400 mx-auto mb-2 opacity-90" />
-        <p className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">NO ACTIVE ALARMS DETECTED</p>
-        <p className="text-xs font-mono text-slate-500 mt-1">All monitored subsystem telemetry channels within nominal operating thresholds.</p>
+      <div
+        className={clsx(
+          'bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-6 text-center',
+          className
+        )}
+      >
+        <CheckCircle2 size={24} className="text-emerald-600 dark:text-emerald-400 mx-auto mb-2" />
+        <p className="text-xs font-medium text-slate-800 dark:text-zinc-200">No active alerts</p>
+        <p className="text-xs text-slate-500 dark:text-zinc-500 mt-0.5">
+          All monitored telemetry channels are within threshold limits.
+        </p>
       </div>
     );
   }
 
   return (
     <div className={clsx('space-y-2.5', className)}>
-      {displayed.map(alert => {
+      {displayed.map((alert) => {
         const Icon = SEVERITY_ICONS[alert.severity] ?? AlertTriangle;
         return (
           <div
             key={alert.id}
             className={clsx(
-              'rounded-xl border border-slate-800/90 border-l-4 p-4 transition-all shadow-md',
-              alert.severity === 'critical' ? 'border-l-rose-500 bg-rose-950/10' :
-              alert.severity === 'warning'  ? 'border-l-amber-500 bg-amber-950/10' :
-              'border-l-cyan-500 bg-cyan-950/10',
-              alert.status !== 'active' && 'opacity-60',
+              'bg-white dark:bg-[#11141a] rounded-lg border border-slate-200 dark:border-zinc-800 border-l-2 p-4 transition-colors',
+              alert.severity === 'critical'
+                ? 'border-l-red-500'
+                : alert.severity === 'warning'
+                ? 'border-l-amber-500'
+                : 'border-l-blue-500',
+              alert.status !== 'active' && 'opacity-60'
             )}
           >
             <div className="flex items-start gap-3">
               <Icon
-                size={17}
+                size={16}
                 className={clsx(
                   'flex-shrink-0 mt-0.5',
-                  alert.severity === 'critical' ? 'text-rose-400' :
-                  alert.severity === 'warning'  ? 'text-amber-400' : 'text-cyan-400',
+                  alert.severity === 'critical'
+                    ? 'text-red-600 dark:text-red-400'
+                    : alert.severity === 'warning'
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-blue-600 dark:text-blue-400'
                 )}
                 aria-hidden="true"
               />
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2 mb-1">
-                  <span className="text-xs font-mono text-slate-500">[{alert.id.slice(0, 8)}]</span>
-                  <span className="text-sm font-semibold text-slate-100">{alert.title}</span>
+                  <span className="text-xs font-mono text-slate-500 dark:text-zinc-500">
+                    {alert.id}
+                  </span>
+                  <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    {alert.title}
+                  </span>
                   <StatusBadge status={alert.severity} size="sm" />
                   {alert.status !== 'active' && (
-                    <span className="text-[10px] font-mono text-slate-400 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded uppercase">
+                    <span className="text-[11px] text-slate-600 dark:text-zinc-400 bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded capitalize">
                       {alert.status}
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-slate-400 leading-relaxed mb-2 font-sans">{alert.message}</p>
-                <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-500">
-                  <span>TIME: <span className="text-slate-300">{getRelativeTime(alert.triggeredAt)}</span></span>
+                <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed mb-2">
+                  {alert.message}
+                </p>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-500 dark:text-zinc-500">
+                  <span>
+                    Triggered:{' '}
+                    <span className="text-slate-700 dark:text-zinc-300">
+                      {getRelativeTime(alert.triggeredAt)}
+                    </span>
+                  </span>
                   {alert.parameterKey && (
                     <span>
-                      {alert.parameterKey.toUpperCase()}: <span className="text-slate-200 font-semibold">{alert.parameterValue?.toFixed(2)}</span>
-                      {' '}(LIMIT: <span className="text-amber-400">{alert.threshold}</span>)
+                      {alert.parameterKey}:{' '}
+                      <span className="text-slate-800 dark:text-zinc-200 font-medium">
+                        {alert.parameterValue?.toFixed(2)}
+                      </span>{' '}
+                      (limit{' '}
+                      <span className="text-amber-700 dark:text-amber-400">{alert.threshold}</span>)
                     </span>
                   )}
                   {!equipmentId && (
                     <Link
                       to={`/equipment/${alert.equipmentId}`}
-                      className="flex items-center gap-1 text-cyan-400 hover:text-cyan-300 transition-colors uppercase"
+                      className="inline-flex items-center gap-0.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
                     >
                       {alert.equipmentName}
-                      <ChevronRight size={10} />
+                      <ChevronRight size={11} />
                     </Link>
                   )}
                 </div>
               </div>
 
-              {/* Actions */}
               {showActions && alert.status === 'active' && (
-                <div className="flex flex-col gap-1.5 flex-shrink-0">
+                <div className="flex items-center gap-1.5 flex-shrink-0">
                   {onAcknowledge && (
                     <button
                       onClick={() => onAcknowledge(alert.id)}
-                      className="text-[11px] font-mono font-semibold px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80 rounded transition-colors"
+                      className="text-xs font-medium px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-[#161a22] dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 rounded transition-colors cursor-pointer"
                       aria-label={`Acknowledge alert: ${alert.title}`}
                     >
-                      ACK
+                      Acknowledge
                     </button>
                   )}
                   {onResolve && (
                     <button
                       onClick={() => onResolve(alert.id)}
-                      className="text-[11px] font-mono font-semibold px-2.5 py-1 bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-400 border border-emerald-500/30 rounded transition-colors"
+                      className="text-xs font-medium px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/25 rounded transition-colors cursor-pointer"
                       aria-label={`Resolve alert: ${alert.title}`}
                     >
-                      RESOLVE
+                      Resolve
                     </button>
                   )}
                 </div>

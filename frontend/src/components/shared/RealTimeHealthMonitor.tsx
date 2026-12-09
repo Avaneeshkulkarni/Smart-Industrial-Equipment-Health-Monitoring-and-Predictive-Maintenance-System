@@ -1,10 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, ReferenceLine,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  ReferenceLine,
 } from 'recharts';
-import { Activity, ShieldCheck, AlertCircle, Cpu, Radio, Sparkles, TrendingUp, TrendingDown, Clock } from 'lucide-react';
+import { Activity, TrendingUp, TrendingDown, Clock } from 'lucide-react';
 import type { Prediction, Equipment } from '../../types';
+import { useAppStore } from '../../store/appStore';
 import { clsx } from 'clsx';
 
 interface RealTimeHealthMonitorProps {
@@ -18,41 +25,35 @@ interface StreamPoint {
   timestampMs: number;
   healthScore: number;
   anomalyRisk: number;
-  xgbScore: number;
-  isoRisk: number;
-  lstmScore: number;
 }
 
-/**
- * Enterprise RealTimeHealthMonitor
- * Provides cockpit-grade visual telemetry and continuous multi-signal ML predictions.
- */
 export function RealTimeHealthMonitor({
   equipment,
   prediction,
 }: RealTimeHealthMonitorProps): React.ReactElement {
+  const theme = useAppStore((s) => s.theme);
+  const isLight = theme === 'light';
+
   const [dataPoints, setDataPoints] = useState<StreamPoint[]>([]);
-  const [lastUpdated, setLastUpdated] = useState<string>('Syncing telemetry...');
+  const [lastUpdated, setLastUpdated] = useState<string>('Waiting for sample…');
   const [healthDelta, setHealthDelta] = useState<number>(0);
   const prevHealthRef = useRef<number | null>(null);
   const pointsRef = useRef<StreamPoint[]>([]);
 
-  // When a new prediction arrives from real ML model, push into rolling stream
   useEffect(() => {
     if (!prediction || typeof prediction.healthScore !== 'number') return;
 
     const now = new Date();
-    const timeStr = now.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const timeStr = now.toLocaleTimeString([], {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
 
     const currentHealth = Math.round(prediction.healthScore * 10) / 10;
     const currentRisk = Math.round(prediction.riskScore * 10) / 10;
 
-    const signals = prediction.signals;
-    const xgbProb = signals?.xgboost?.probability ? Math.round((1 - signals.xgboost.probability) * 1000) / 10 : currentHealth;
-    const isoRisk = signals?.isolationForest?.anomalyRisk ? Math.round(signals.isolationForest.anomalyRisk * 10) / 10 : currentRisk;
-    const lstmProb = signals?.lstm?.probability ? Math.round((1 - signals.lstm.probability) * 1000) / 10 : currentHealth;
-
-    // Track delta
     if (prevHealthRef.current !== null) {
       setHealthDelta(Math.round((currentHealth - prevHealthRef.current) * 10) / 10);
     }
@@ -64,234 +65,231 @@ export function RealTimeHealthMonitor({
       timestampMs: now.getTime(),
       healthScore: currentHealth,
       anomalyRisk: currentRisk,
-      xgbScore: xgbProb,
-      isoRisk: isoRisk,
-      lstmScore: lstmProb,
     };
 
-    // Keep the most recent 25 live data points for a smooth flowing chart
     const updated = [...pointsRef.current, newPoint].slice(-25);
     pointsRef.current = updated;
     setDataPoints(updated);
   }, [prediction]);
 
   const currentScore = prediction?.healthScore ?? equipment.healthScore ?? 85;
-  const currentRisk = prediction?.riskScore ?? (100 - currentScore);
+  const currentRisk = prediction?.riskScore ?? 100 - currentScore;
 
-  const statusColor = currentScore >= 80 ? 'emerald' : currentScore >= 60 ? 'amber' : 'red';
-  const statusLabel = currentScore >= 80 ? 'Nominal Operation' : currentScore >= 60 ? 'Operational Degradation' : 'Critical Fault Condition';
+  const statusTone = currentScore >= 80 ? 'emerald' : currentScore >= 60 ? 'amber' : 'red';
+  const statusLabel =
+    currentScore >= 80
+      ? 'Nominal Operation'
+      : currentScore >= 60
+      ? 'Degrading Performance'
+      : 'Critical Condition';
+
+  const gridStroke = isLight ? '#e2e8f0' : '#1e222c';
+  const axisStroke = isLight ? '#cbd5e1' : '#27272a';
+  const tickStroke = isLight ? '#475569' : '#71717a';
 
   return (
-    <div className="industrial-card rounded-2xl p-5 md:p-6 border border-slate-800/90 shadow-2xl relative overflow-hidden">
-      {/* Background radial accent glow */}
-      <div className="absolute top-0 right-0 -mr-20 -mt-20 w-80 h-80 bg-blue-500/5 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-0 left-0 -ml-20 -mb-20 w-80 h-80 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
-
-      {/* ── Top Bar: Industrial Telemetry Header ─────────────────────────── */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-800/80">
-        <div className="flex items-center gap-3.5">
-          <div className="relative flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/15 to-teal-500/15 border border-emerald-500/30 shadow-lg shadow-emerald-500/10">
-            <Radio size={18} className="text-emerald-400 animate-pulse" />
-            <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+    <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-zinc-800">
+        <div>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              Live Health & Anomaly Trajectory
+            </h2>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-600 dark:text-zinc-400 bg-slate-100 dark:bg-[#161a22] border border-slate-200 dark:border-zinc-800 px-2 py-0.5 rounded">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              2.5s stream
             </span>
           </div>
-
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h2 className="text-sm md:text-base font-extrabold text-slate-100 tracking-tight uppercase">
-                Continuous ML Health & Anomaly Stream
-              </h2>
-              <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-blue-500/15 text-blue-400 border border-blue-500/30 rounded">
-                REAL-TIME INFERENCE (2.5s)
+          <p className="text-xs text-slate-500 dark:text-zinc-400 flex items-center gap-2 mt-1 flex-wrap">
+            <span>
+              Model:{' '}
+              <span className="font-mono text-slate-700 dark:text-zinc-300">
+                {prediction?.modelArtifact ?? `${equipment.type} model`}
               </span>
-            </div>
-            <p className="text-xs text-slate-400 flex items-center gap-2 mt-0.5 flex-wrap">
-              <span>Model Artifact: <span className="text-slate-300 font-mono font-semibold">{prediction?.modelArtifact ?? `${equipment.type} predictive model`}</span></span>
-              <span>•</span>
-              <span className="flex items-center gap-1">
-                <Clock size={12} className="text-slate-500" />
-                <span>Last Evaluated: <span className="text-slate-200 font-mono font-semibold">{lastUpdated}</span></span>
-              </span>
-            </p>
-          </div>
-        </div>
-
-        {/* Real-time Status Badge */}
-        <div className="flex items-center gap-3 self-stretch sm:self-auto justify-end">
-          <div className="text-right">
-            <span className="text-[10px] text-slate-400 font-mono uppercase tracking-wider block">Decision State</span>
-            <span className={clsx(
-              'text-xs font-bold font-mono px-3 py-1 rounded-full inline-flex items-center gap-1.5 border shadow-sm',
-              statusColor === 'emerald' && 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
-              statusColor === 'amber' && 'bg-amber-500/10 text-amber-400 border-amber-500/30',
-              statusColor === 'red' && 'bg-red-500/10 text-red-400 border-red-500/30',
-            )}>
-              <span className={clsx('w-2 h-2 rounded-full', statusColor === 'emerald' ? 'bg-emerald-400' : statusColor === 'amber' ? 'bg-amber-400' : 'bg-red-400')} />
-              {statusLabel}
             </span>
-          </div>
+            <span className="text-slate-300 dark:text-zinc-700">·</span>
+            <span className="inline-flex items-center gap-1">
+              <Clock size={12} className="text-slate-400 dark:text-zinc-500" />
+              Updated <span className="font-mono text-slate-700 dark:text-zinc-300">{lastUpdated}</span>
+            </span>
+          </p>
         </div>
+
+        <span
+          className={clsx(
+            'text-xs font-medium px-2.5 py-1 rounded-md inline-flex items-center gap-1.5 border self-start sm:self-auto',
+            statusTone === 'emerald' &&
+              'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/25',
+            statusTone === 'amber' &&
+              'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/25',
+            statusTone === 'red' &&
+              'bg-red-50 text-red-700 border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/25'
+          )}
+        >
+          <span
+            className={clsx(
+              'w-1.5 h-1.5 rounded-full',
+              statusTone === 'emerald'
+                ? 'bg-emerald-500'
+                : statusTone === 'amber'
+                ? 'bg-amber-500'
+                : 'bg-red-500'
+            )}
+          />
+          {statusLabel}
+        </span>
       </div>
 
-      {/* ── Key Metrics Cards with Live Deltas ──────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
-        {/* Metric 1: Live Health Score */}
-        <div className="industrial-card rounded-xl p-4 border border-slate-800 relative overflow-hidden group hover:border-slate-700 transition-colors">
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span className="font-semibold uppercase tracking-wider text-[10px]">Real-Time Health Index</span>
-            <Activity size={15} className="text-emerald-400" />
-          </div>
-          <div className="flex items-baseline gap-2.5">
-            <span className={clsx(
-              'text-3xl font-black font-mono tracking-tight tabular-nums',
-              currentScore >= 80 ? 'text-emerald-400' : currentScore >= 60 ? 'text-amber-400' : 'text-red-400'
-            )}>
+      {/* Key Metrics */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-3.5">
+          <span className="text-xs text-slate-500 dark:text-zinc-400 block mb-1">Health Index</span>
+          <div className="flex items-baseline gap-2">
+            <span
+              className={clsx(
+                'text-2xl font-semibold font-mono tabular-nums',
+                currentScore >= 80
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : currentScore >= 60
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-red-700 dark:text-red-400'
+              )}
+            >
               {currentScore.toFixed(1)}%
             </span>
             {healthDelta !== 0 && (
-              <span className={clsx(
-                'text-xs font-bold font-mono flex items-center gap-0.5 tabular-nums px-1.5 py-0.5 rounded bg-slate-800/80',
-                healthDelta > 0 ? 'text-emerald-400' : 'text-rose-400'
-              )}>
+              <span
+                className={clsx(
+                  'text-xs font-mono inline-flex items-center gap-0.5 tabular-nums',
+                  healthDelta > 0
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-red-700 dark:text-red-400'
+                )}
+              >
                 {healthDelta > 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
                 {healthDelta > 0 ? `+${healthDelta}` : healthDelta}%
               </span>
             )}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1 font-medium">Consensus model ensemble</p>
+          <p className="text-[11px] text-slate-500 dark:text-zinc-500 mt-0.5">Tri-signal ensemble</p>
         </div>
 
-        {/* Metric 2: Live Anomaly Risk */}
-        <div className="industrial-card rounded-xl p-4 border border-slate-800 relative overflow-hidden group hover:border-slate-700 transition-colors">
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span className="font-semibold uppercase tracking-wider text-[10px]">Anomaly Risk Index</span>
-            <AlertCircle size={15} className="text-rose-400" />
-          </div>
-          <div className="flex items-baseline gap-2.5">
-            <span className={clsx(
-              'text-3xl font-black font-mono tracking-tight tabular-nums',
-              currentRisk <= 20 ? 'text-emerald-400' : currentRisk <= 40 ? 'text-amber-400' : 'text-rose-400'
-            )}>
+        <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-3.5">
+          <span className="text-xs text-slate-500 dark:text-zinc-400 block mb-1">Composite Risk</span>
+          <div className="flex items-baseline gap-2">
+            <span
+              className={clsx(
+                'text-2xl font-semibold font-mono tabular-nums',
+                currentRisk <= 20
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : currentRisk <= 40
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-red-700 dark:text-red-400'
+              )}
+            >
               {currentRisk.toFixed(1)}%
             </span>
-            <span className="text-xs font-mono font-semibold text-slate-400">
-              {currentRisk <= 20 ? 'Nominal' : currentRisk <= 40 ? 'Elevated' : 'High Risk'}
+            <span className="text-xs text-slate-500 dark:text-zinc-500">
+              {currentRisk <= 20 ? 'Nominal' : currentRisk <= 40 ? 'Elevated' : 'High'}
             </span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1 font-medium">Isolation Forest + Bi-LSTM</p>
+          <p className="text-[11px] text-slate-500 dark:text-zinc-500 mt-0.5">XGBoost + IsoForest</p>
         </div>
 
-        {/* Metric 3: Model Confidence */}
-        <div className="industrial-card rounded-xl p-4 border border-slate-800 relative overflow-hidden group hover:border-slate-700 transition-colors">
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span className="font-semibold uppercase tracking-wider text-[10px]">Model F1 / R² Metric</span>
-            <ShieldCheck size={15} className="text-blue-400" />
-          </div>
-          <div className="flex items-baseline gap-2.5">
-            <span className="text-3xl font-black font-mono text-blue-400 tracking-tight tabular-nums">
-              {prediction?.predictionConfidence ? `${(prediction.predictionConfidence * 100).toFixed(0)}%` : '96%'}
-            </span>
-            <span className="text-xs font-mono text-slate-400 font-semibold">Confidence</span>
-          </div>
-          <p className="text-[11px] text-slate-400 mt-1 font-medium">Calibrated on benchmark runs</p>
+        <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-3.5">
+          <span className="text-xs text-slate-500 dark:text-zinc-400 block mb-1">Model Accuracy</span>
+          <span className="text-2xl font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
+            {prediction?.predictionConfidence
+              ? `${(prediction.predictionConfidence * 100).toFixed(0)}%`
+              : '95%'}
+          </span>
+          <p className="text-[11px] text-slate-500 dark:text-zinc-500 mt-0.5">Validated test score</p>
         </div>
 
-        {/* Metric 4: Estimated RUL */}
-        <div className="industrial-card rounded-xl p-4 border border-slate-800 relative overflow-hidden group hover:border-slate-700 transition-colors">
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span className="font-semibold uppercase tracking-wider text-[10px]">Projected RUL</span>
-            <Sparkles size={15} className="text-indigo-400" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-black font-mono text-indigo-400 tracking-tight tabular-nums">
+        <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-3.5">
+          <span className="text-xs text-slate-500 dark:text-zinc-400 block mb-1">Projected RUL</span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-2xl font-semibold font-mono text-slate-900 dark:text-zinc-100 tabular-nums">
               {prediction?.rul?.estimatedDays ?? 45}
             </span>
-            <span className="text-xs text-slate-300 font-bold font-mono">days</span>
+            <span className="text-xs text-slate-500 dark:text-zinc-400">days</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1 font-mono">
-            Interval: [{prediction?.rul?.lowerBound ?? 36} – {prediction?.rul?.upperBound ?? 56} d]
+          <p className="text-[11px] text-slate-500 dark:text-zinc-500 font-mono mt-0.5">
+            [{prediction?.rul?.lowerBound ?? 36}–{prediction?.rul?.upperBound ?? 56} d]
           </p>
         </div>
       </div>
 
-      {/* ── Real-Time Streaming Visual Chart ────────────────────────────── */}
-      <div className="bg-[#090e1a] rounded-xl border border-slate-800/90 p-4 md:p-5 shadow-inner">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-800">
-          <div className="flex items-center gap-2">
-            <Cpu size={15} className="text-blue-400" />
-            <span className="text-xs font-bold text-slate-200 uppercase tracking-wide">
-              Live Health & Anomaly Trajectory (Last 25 Operational Ticks)
+      {/* Trajectory Chart */}
+      <div className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+            Rolling Telemetry Window (last 25 samples)
+          </span>
+          <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-zinc-400">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-0.5 bg-emerald-500 inline-block" />
+              Health (%)
             </span>
-          </div>
-          <div className="flex items-center gap-5 text-xs font-mono">
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-1.5 rounded-full bg-emerald-400" />
-              <span className="text-slate-300 font-medium">Health Index (%)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-1.5 rounded-full bg-rose-400" />
-              <span className="text-slate-300 font-medium">Anomaly Risk (%)</span>
-            </div>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-0.5 bg-red-500 inline-block" />
+              Risk (%)
+            </span>
           </div>
         </div>
 
-        <div className="h-72 w-full">
+        <div className="h-64 w-full">
           {dataPoints.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={dataPoints} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <AreaChart data={dataPoints} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="liveHealthGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={isLight ? 0.18 : 0.22} />
                     <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
                   </linearGradient>
                   <linearGradient id="liveRiskGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.0} />
+                    <stop offset="5%" stopColor="#ef4444" stopOpacity={isLight ? 0.16 : 0.2} />
+                    <stop offset="95%" stopColor="#ef4444" stopOpacity={0.0} />
                   </linearGradient>
                 </defs>
 
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
                 <XAxis
                   dataKey="time"
-                  stroke="#64748b"
+                  stroke={tickStroke}
                   fontSize={10}
                   tickLine={false}
-                  axisLine={{ stroke: '#334155' }}
+                  axisLine={{ stroke: axisStroke }}
                   fontFamily="'JetBrains Mono', monospace"
                 />
-
                 <YAxis
                   domain={[0, 100]}
-                  stroke="#64748b"
+                  stroke={tickStroke}
                   fontSize={10}
                   tickLine={false}
-                  axisLine={{ stroke: '#334155' }}
+                  axisLine={{ stroke: axisStroke }}
                   ticks={[0, 20, 40, 60, 80, 100]}
                   unit="%"
                   fontFamily="'JetBrains Mono', monospace"
                 />
-
                 <Tooltip
                   content={({ active, payload, label }) => {
                     if (!active || !payload || !payload.length) return null;
-                    const hScore = payload.find(p => p.dataKey === 'healthScore')?.value;
-                    const aRisk = payload.find(p => p.dataKey === 'anomalyRisk')?.value;
+                    const hScore = payload.find((p) => p.dataKey === 'healthScore')?.value;
+                    const aRisk = payload.find((p) => p.dataKey === 'anomalyRisk')?.value;
                     return (
-                      <div className="bg-[#0b101d] border border-slate-700 rounded-xl p-3 shadow-2xl text-xs backdrop-blur-md">
-                        <p className="text-slate-400 mb-2 font-mono text-[11px] border-b border-slate-800 pb-1 flex items-center justify-between gap-4">
-                          <span>TIMESTAMP:</span>
-                          <span className="text-slate-200">{label}</span>
+                      <div className="bg-white dark:bg-[#161a22] border border-slate-200 dark:border-zinc-700 rounded-md p-2.5 text-xs shadow-lg">
+                        <p className="text-slate-500 dark:text-zinc-400 font-mono text-[11px] mb-1.5 border-b border-slate-100 dark:border-zinc-800 pb-1">
+                          {label}
                         </p>
-                        <div className="space-y-1.5 font-mono">
-                          <p className="text-emerald-400 font-bold flex items-center justify-between gap-5">
-                            <span>Live Health:</span>
+                        <div className="space-y-1 font-mono">
+                          <p className="text-emerald-700 dark:text-emerald-400 flex justify-between gap-4">
+                            <span>Health:</span>
                             <span>{hScore}%</span>
                           </p>
-                          <p className="text-rose-400 font-bold flex items-center justify-between gap-5">
-                            <span>Anomaly Risk:</span>
+                          <p className="text-red-700 dark:text-red-400 flex justify-between gap-4">
+                            <span>Risk:</span>
                             <span>{aRisk}%</span>
                           </p>
                         </div>
@@ -299,28 +297,22 @@ export function RealTimeHealthMonitor({
                     );
                   }}
                 />
-
-                {/* Reference line for healthy threshold */}
-                <ReferenceLine y={80} stroke="#10b981" strokeDasharray="3 3" strokeOpacity={0.4} />
-                <ReferenceLine y={60} stroke="#f59e0b" strokeDasharray="3 3" strokeOpacity={0.4} />
-
-                {/* Live Health Area */}
+                <ReferenceLine y={80} stroke="#059669" strokeDasharray="3 3" strokeOpacity={0.4} />
+                <ReferenceLine y={60} stroke="#d97706" strokeDasharray="3 3" strokeOpacity={0.4} />
                 <Area
                   type="monotone"
                   dataKey="healthScore"
-                  stroke="#10b981"
-                  strokeWidth={2.5}
+                  stroke={isLight ? '#059669' : '#10b981'}
+                  strokeWidth={1.75}
                   fillOpacity={1}
                   fill="url(#liveHealthGrad)"
                   isAnimationActive={false}
                 />
-
-                {/* Live Anomaly Risk Area */}
                 <Area
                   type="monotone"
                   dataKey="anomalyRisk"
-                  stroke="#f43f5e"
-                  strokeWidth={2}
+                  stroke={isLight ? '#dc2626' : '#ef4444'}
+                  strokeWidth={1.5}
                   fillOpacity={1}
                   fill="url(#liveRiskGrad)"
                   isAnimationActive={false}
@@ -328,78 +320,81 @@ export function RealTimeHealthMonitor({
               </AreaChart>
             </ResponsiveContainer>
           ) : (
-            <div className="h-full flex items-center justify-center text-slate-500 text-xs font-mono">
-              <Activity className="animate-spin mr-2" size={16} />
-              Gathering continuous real-time telemetry points from ML model...
+            <div className="h-full flex items-center justify-center text-slate-400 dark:text-zinc-500 text-xs">
+              <Activity className="mr-2" size={14} />
+              Collecting live telemetry samples…
             </div>
           )}
         </div>
 
-        {/* ── Real-time Tri-Signal Consensus Indicators ───────────────────── */}
+        {/* Tri-Signal Breakdown */}
         {prediction?.signals && (
-          <div className="mt-5 pt-4 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs">
-            {/* Signal 1: XGBoost */}
-            <div className="industrial-card rounded-xl p-3 border border-slate-800">
-              <div className="flex items-center justify-between text-slate-400 mb-1.5">
-                <span className="font-bold text-[11px] uppercase tracking-wide">1. Feature Classifier (XGBoost)</span>
-                <span className="text-[10px] text-blue-400 font-mono font-semibold">SIGNAL</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-200 font-bold">
-                  {prediction.signals.xgboost?.triggered ? 'Anomaly Triggered' : 'Healthy Operation'}
-                </span>
-                <span className="text-slate-400 font-mono text-[11px]">
-                  p = {prediction.signals.xgboost?.probability?.toFixed(3) ?? '0.040'}
+          <div className="mt-4 pt-4 border-t border-slate-200 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-md p-3">
+              <div className="flex items-center justify-between text-slate-500 dark:text-zinc-400 mb-1">
+                <span className="font-medium">XGBoost Classifier</span>
+                <span className="font-mono text-[11px]">
+                  p = {prediction.signals.xgboost?.probability?.toFixed(3) ?? '0.000'}
                 </span>
               </div>
-              <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2.5 overflow-hidden">
+              <span className="font-medium text-slate-800 dark:text-zinc-200">
+                {prediction.signals.xgboost?.triggered ? 'Threshold exceeded' : 'Nominal'}
+              </span>
+              <div className="w-full bg-slate-200 dark:bg-zinc-800 rounded-full h-1 mt-2 overflow-hidden">
                 <div
-                  className="bg-blue-500 h-1.5 rounded-full transition-all duration-300"
-                  style={{ width: `${Math.max(5, (1 - (prediction.signals.xgboost?.probability ?? 0.05)) * 100)}%` }}
+                  className={clsx(
+                    'h-1 rounded-full',
+                    prediction.signals.xgboost?.triggered ? 'bg-red-500' : 'bg-blue-600 dark:bg-blue-500'
+                  )}
+                  style={{
+                    width: `${Math.max(4, (prediction.signals.xgboost?.probability ?? 0) * 100)}%`,
+                  }}
                 />
               </div>
             </div>
 
-            {/* Signal 2: Isolation Forest */}
-            <div className="industrial-card rounded-xl p-3 border border-slate-800">
-              <div className="flex items-center justify-between text-slate-400 mb-1.5">
-                <span className="font-bold text-[11px] uppercase tracking-wide">2. Outlier Signal (IsoForest)</span>
-                <span className="text-[10px] text-amber-400 font-mono font-semibold">ANOMALY</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-200 font-bold">
-                  {prediction.signals.isolationForest?.triggered ? 'Outlier Detected' : 'Nominal Distribution'}
-                </span>
-                <span className="text-slate-400 font-mono text-[11px]">
-                  risk = {prediction.signals.isolationForest?.anomalyRisk?.toFixed(1) ?? '12.0'}%
+            <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-md p-3">
+              <div className="flex items-center justify-between text-slate-500 dark:text-zinc-400 mb-1">
+                <span className="font-medium">Isolation Forest</span>
+                <span className="font-mono text-[11px]">
+                  {prediction.signals.isolationForest?.anomalyRisk?.toFixed(1) ?? '0.0'}%
                 </span>
               </div>
-              <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2.5 overflow-hidden">
+              <span className="font-medium text-slate-800 dark:text-zinc-200">
+                {prediction.signals.isolationForest?.triggered ? 'Outlier detected' : 'In distribution'}
+              </span>
+              <div className="w-full bg-slate-200 dark:bg-zinc-800 rounded-full h-1 mt-2 overflow-hidden">
                 <div
-                  className="bg-amber-500 h-1.5 rounded-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(5, prediction.signals.isolationForest?.anomalyRisk ?? 12))}%` }}
+                  className={clsx(
+                    'h-1 rounded-full',
+                    prediction.signals.isolationForest?.triggered ? 'bg-red-500' : 'bg-amber-500'
+                  )}
+                  style={{
+                    width: `${Math.min(100, Math.max(4, prediction.signals.isolationForest?.anomalyRisk ?? 0))}%`,
+                  }}
                 />
               </div>
             </div>
 
-            {/* Signal 3: Bi-LSTM */}
-            <div className="industrial-card rounded-xl p-3 border border-slate-800">
-              <div className="flex items-center justify-between text-slate-400 mb-1.5">
-                <span className="font-bold text-[11px] uppercase tracking-wide">3. Temporal Error (Bi-LSTM)</span>
-                <span className="text-[10px] text-emerald-400 font-mono font-semibold">RECON</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-200 font-bold">
-                  {prediction.signals.lstm?.triggered ? 'Temporal Drift' : 'Stable Dynamics'}
-                </span>
-                <span className="text-slate-400 font-mono text-[11px]">
-                  p = {prediction.signals.lstm?.probability?.toFixed(3) ?? '0.024'}
+            <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-md p-3">
+              <div className="flex items-center justify-between text-slate-500 dark:text-zinc-400 mb-1">
+                <span className="font-medium">Temporal LSTM</span>
+                <span className="font-mono text-[11px]">
+                  p = {prediction.signals.lstm?.probability?.toFixed(3) ?? '0.000'}
                 </span>
               </div>
-              <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2.5 overflow-hidden">
+              <span className="font-medium text-slate-800 dark:text-zinc-200">
+                {prediction.signals.lstm?.triggered ? 'Temporal warning' : 'Stable sequence'}
+              </span>
+              <div className="w-full bg-slate-200 dark:bg-zinc-800 rounded-full h-1 mt-2 overflow-hidden">
                 <div
-                  className="bg-emerald-500 h-1.5 rounded-full transition-all duration-300"
-                  style={{ width: `${Math.max(5, (1 - (prediction.signals.lstm?.probability ?? 0.03)) * 100)}%` }}
+                  className={clsx(
+                    'h-1 rounded-full',
+                    prediction.signals.lstm?.triggered ? 'bg-red-500' : 'bg-emerald-500'
+                  )}
+                  style={{
+                    width: `${Math.max(4, (prediction.signals.lstm?.probability ?? 0) * 100)}%`,
+                  }}
                 />
               </div>
             </div>

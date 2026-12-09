@@ -1,59 +1,94 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Cpu, Upload,
-  ChevronLeft, ChevronRight, Menu, User, LogOut,
-  ChevronDown, Activity, Clock, ShieldCheck
+  LayoutDashboard,
+  Cpu,
+  Upload,
+  ChevronLeft,
+  ChevronRight,
+  Menu,
+  LogOut,
+  ChevronDown,
+  Activity,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { clsx } from 'clsx';
 
 const NAV_ITEMS = [
-  { to: '/dashboard',      icon: LayoutDashboard, label: 'Plant Dashboard',  badge: 'Live' },
-  { to: '/equipment',      icon: Cpu,             label: 'Monitored Assets', count: '9' },
-  { to: '/upload-dataset', icon: Upload,          label: 'Custom Dataset',   badge: 'CSV' },
+  { to: '/dashboard',      icon: LayoutDashboard, label: 'Overview' },
+  { to: '/equipment',      icon: Cpu,             label: 'Equipment Fleet' },
+  { to: '/upload-dataset', icon: Upload,          label: 'Batch CSV Analysis' },
 ];
 
 const PAGE_TITLES: Record<string, string> = {
-  '/dashboard': 'Plant Operations & Health Overview',
-  '/equipment': 'Asset Management & Real-Time Telemetry',
-  '/upload-dataset': 'Custom Dataset Batch ML Inference',
+  '/dashboard': 'Plant Overview',
+  '/equipment': 'Equipment Fleet',
+  '/upload-dataset': 'Batch CSV Analysis',
 };
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
 }
 
+function getStoredUser(): { name: string; role: string; email: string } {
+  try {
+    const raw = localStorage.getItem('predictx_auth');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        name: parsed.name || 'Alex Morgan',
+        role: parsed.role || 'plant-manager',
+        email: parsed.email || 'manager@predictx.io',
+      };
+    }
+  } catch {
+    // Ignore malformed storage
+  }
+  return { name: 'Alex Morgan', role: 'plant-manager', email: 'manager@predictx.io' };
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  'plant-manager': 'Plant Manager',
+  'maintenance': 'Maintenance',
+  'operator': 'Operator',
+  'admin': 'Administrator',
+};
+
 export function DashboardLayout({ children }: DashboardLayoutProps): React.ReactElement {
-  const { sidebarOpen, toggleSidebar, setSidebarOpen } = useAppStore();
+  const { sidebarOpen, toggleSidebar, setSidebarOpen, theme, toggleTheme } = useAppStore();
   const navigate = useNavigate();
   const location = useLocation();
-
-  // Real-time industrial clock
   const [currentTime, setCurrentTime] = useState<string>('');
 
   useEffect(() => {
     const updateTime = () => {
       const now = new Date();
-      setCurrentTime(now.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setCurrentTime(
+        now.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      );
     };
     updateTime();
     const timer = setInterval(updateTime, 1000);
     return () => clearInterval(timer);
   }, []);
 
-  // Collapse sidebar on small screens by default
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 768px)');
     if (mq.matches) setSidebarOpen(false);
   }, [setSidebarOpen]);
 
-  const pageTitle = Object.entries(PAGE_TITLES).find(
-    ([path]) => location.pathname.startsWith(path)
-  )?.[1] ?? 'PredictX Enterprise';
+  const pageTitle =
+    Object.entries(PAGE_TITLES).find(([path]) => location.pathname.startsWith(path))?.[1] ?? 'PredictX';
 
-  // Mock user from session
-  const user = { name: 'Alex Morgan', role: 'Chief Reliability Engineer', email: 'alex@predictx.io' };
+  const user = getStoredUser();
+  const initials = user.name
+    .split(' ')
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
 
   function handleLogout() {
     localStorage.removeItem('predictx_auth');
@@ -61,211 +96,191 @@ export function DashboardLayout({ children }: DashboardLayoutProps): React.React
   }
 
   return (
-    <div className="flex h-screen bg-[#070b14] text-slate-100 overflow-hidden font-sans">
-      {/* ─── Sidebar ──────────────────────────────────────────────────────── */}
+    <div className="flex h-screen bg-[#f4f5f7] dark:bg-[#0b0d11] text-slate-900 dark:text-zinc-100 overflow-hidden">
+      {/* Sidebar */}
       <aside
         className={clsx(
-          'flex flex-col bg-[#0b101d] border-r border-slate-800/80 transition-all duration-300 flex-shrink-0 z-30 shadow-2xl',
-          sidebarOpen ? 'w-60' : 'w-16',
+          'flex flex-col bg-white dark:bg-[#0e1117] border-r border-slate-200 dark:border-zinc-800/90 transition-all duration-200 flex-shrink-0 z-30',
+          sidebarOpen ? 'w-56' : 'w-14'
         )}
         aria-label="Main navigation"
       >
-        {/* Brand Header */}
-        <div className="h-16 flex items-center px-3.5 border-b border-slate-800/70 gap-3 overflow-hidden bg-[#090d18]">
-          <div className="flex-shrink-0 w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20 border border-blue-400/30">
-            <Activity size={18} className="text-white" aria-hidden="true" />
+        {/* Brand */}
+        <div className="h-14 flex items-center px-3.5 border-b border-slate-200 dark:border-zinc-800/90 gap-2.5 overflow-hidden">
+          <div className="flex-shrink-0 w-7 h-7 rounded-md bg-blue-600 flex items-center justify-center">
+            <Activity size={15} className="text-white" aria-hidden="true" />
           </div>
           {sidebarOpen && (
-            <div className="min-w-0 flex flex-col">
-              <span className="font-extrabold text-slate-100 text-sm tracking-wider uppercase flex items-center gap-1.5">
-                PREDICT<span className="text-blue-400">X</span>
+            <div className="min-w-0 flex items-baseline gap-1.5">
+              <span className="font-semibold text-slate-900 dark:text-zinc-100 text-sm tracking-tight">
+                PredictX
               </span>
-              <span className="text-[9px] font-mono tracking-widest text-slate-400 uppercase">
-                ENTERPRISE IIoT
-              </span>
+              <span className="text-[11px] text-slate-500 dark:text-zinc-500 font-medium">IIoT</span>
             </div>
           )}
         </div>
 
-        {/* System Health Status in Sidebar */}
-        {sidebarOpen && (
-          <div className="px-3.5 py-3 border-b border-slate-800/60 bg-slate-900/40">
-            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5 font-medium">
-              <span>Edge Telemetry</span>
-              <span className="text-emerald-400 flex items-center gap-1 font-semibold">
-                <span className="relative flex h-1.5 w-1.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
-                </span>
-                Active
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-              <span>Inference Ticks</span>
-              <span className="text-slate-300">2.5s Stream</span>
-            </div>
-          </div>
-        )}
-
-        {/* Navigation links */}
-        <nav className="flex-1 py-4 space-y-1 overflow-y-auto overflow-x-hidden px-2" role="navigation">
-          {NAV_ITEMS.map(item => (
+        {/* Navigation */}
+        <nav className="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto overflow-x-hidden" role="navigation">
+          {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               className={({ isActive }) =>
                 clsx(
-                  'flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all relative group',
+                  'flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] font-medium transition-colors relative',
                   isActive
-                    ? 'bg-blue-600/15 text-blue-400 border border-blue-500/30 shadow-inner shadow-blue-500/5'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent',
+                    ? 'bg-slate-100 text-slate-900 dark:bg-zinc-800/80 dark:text-zinc-100'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 dark:text-zinc-400 dark:hover:text-zinc-200 dark:hover:bg-zinc-800/40'
                 )
               }
               aria-label={item.label}
+              title={!sidebarOpen ? item.label : undefined}
             >
               {({ isActive }) => (
                 <>
-                  <item.icon size={18} className={clsx('flex-shrink-0 transition-transform group-hover:scale-110', isActive ? 'text-blue-400' : 'text-slate-400')} aria-hidden="true" />
-                  {sidebarOpen && (
-                    <div className="flex items-center justify-between flex-1 truncate">
-                      <span className="truncate">{item.label}</span>
-                      {item.badge && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                          {item.badge}
-                        </span>
-                      )}
-                      {item.count && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                          {item.count}
-                        </span>
-                      )}
-                    </div>
-                  )}
                   {isActive && (
-                    <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-5 bg-blue-500 rounded-r-full" />
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 bg-blue-600 dark:bg-blue-500 rounded-r" />
                   )}
+                  <item.icon
+                    size={16}
+                    className={clsx(
+                      'flex-shrink-0',
+                      isActive
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : 'text-slate-500 dark:text-zinc-400'
+                    )}
+                    aria-hidden="true"
+                  />
+                  {sidebarOpen && <span className="truncate">{item.label}</span>}
                 </>
               )}
             </NavLink>
           ))}
         </nav>
 
-        {/* User section at bottom */}
-        <div className="border-t border-slate-800/80 p-2.5 bg-[#090d18]">
+        {/* User & Collapse */}
+        <div className="border-t border-slate-200 dark:border-zinc-800/90 p-2 space-y-1">
           {sidebarOpen ? (
-            <div className="px-2 py-1.5">
-              <div className="flex items-center gap-2.5 mb-2.5">
-                <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/30 flex items-center justify-center flex-shrink-0">
-                  <User size={15} className="text-blue-400" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-7 h-7 rounded-md bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 flex items-center justify-center text-[11px] font-semibold text-slate-700 dark:text-zinc-300 flex-shrink-0">
+                  {initials}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-200 truncate">{user.name}</p>
-                  <p className="text-[10px] text-slate-400 truncate font-mono">{user.role}</p>
+                  <p className="text-xs font-medium text-slate-800 dark:text-zinc-200 truncate">
+                    {user.name}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-500 truncate">
+                    {ROLE_LABELS[user.role] ?? user.role}
+                  </p>
                 </div>
               </div>
               <button
                 onClick={handleLogout}
-                className="flex items-center justify-center gap-2 text-xs font-medium text-slate-400 hover:text-red-400 transition-colors w-full py-1.5 rounded-lg hover:bg-slate-800/80 border border-slate-800/50"
-                aria-label="Log out"
+                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 rounded transition-colors cursor-pointer"
+                aria-label="Sign out"
+                title="Sign out"
               >
-                <LogOut size={13} aria-hidden="true" />
-                End Session
+                <LogOut size={14} aria-hidden="true" />
               </button>
             </div>
           ) : (
             <button
               onClick={handleLogout}
-              className="flex items-center justify-center w-full h-10 text-slate-400 hover:text-red-400 transition-colors rounded-lg hover:bg-slate-800"
-              aria-label="Log out"
+              className="flex items-center justify-center w-full h-9 text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-zinc-400 dark:hover:text-zinc-200 dark:hover:bg-zinc-800/60 rounded-md transition-colors cursor-pointer"
+              aria-label="Sign out"
+              title="Sign out"
             >
-              <LogOut size={16} aria-hidden="true" />
+              <LogOut size={15} aria-hidden="true" />
             </button>
           )}
 
-          {/* Toggle sidebar button */}
           <button
             onClick={toggleSidebar}
-            className="flex items-center justify-center w-full h-8 text-slate-400 hover:text-slate-200 transition-colors rounded-lg hover:bg-slate-800 mt-1"
+            className="flex items-center justify-center w-full h-8 text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-zinc-800/50 rounded-md transition-colors cursor-pointer"
             aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
           >
-            {sidebarOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
+            {sidebarOpen ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
           </button>
         </div>
       </aside>
 
-      {/* ─── Main Content Canvas ─────────────────────────────────────────── */}
+      {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Top SCADA Control Header */}
-        <header className="h-16 bg-[#0b101d]/90 backdrop-blur-md border-b border-slate-800/80 flex items-center px-4 md:px-6 gap-4 flex-shrink-0 z-20 justify-between">
-          {/* Left section: Breadcrumb / Page Title */}
-          <div className="flex items-center gap-3">
+        {/* Top Bar */}
+        <header className="h-14 bg-white dark:bg-[#0e1117] border-b border-slate-200 dark:border-zinc-800/90 flex items-center px-4 md:px-6 gap-4 flex-shrink-0 justify-between">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={toggleSidebar}
-              className="md:hidden p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-slate-200"
+              className="md:hidden p-1.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
               aria-label="Toggle sidebar"
             >
-              <Menu size={18} />
+              <Menu size={16} />
             </button>
-            <div>
-              <div className="flex items-center gap-2 text-[10px] font-mono text-slate-400 uppercase tracking-wider">
-                <span>SCADA Supervisory</span>
-                <span>/</span>
-                <span className="text-blue-400">Production Node Alpha</span>
-              </div>
-              <h1 className="text-sm md:text-base font-bold text-slate-100 tracking-tight">
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="text-slate-400 dark:text-zinc-500 hidden sm:inline">PredictX</span>
+              <span className="text-slate-300 dark:text-zinc-700 hidden sm:inline">/</span>
+              <h1 className="font-semibold text-slate-900 dark:text-zinc-100 truncate">
                 {pageTitle}
               </h1>
             </div>
           </div>
 
-          {/* Right section: System Telemetry Stats, Clock & Controls */}
-          <div className="flex items-center gap-3 md:gap-5">
-            {/* Real-time Telemetry Pulse Indicator */}
-            <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-xs">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-              </span>
-              <span className="text-slate-400 font-mono text-[11px]">TELEMETRY:</span>
-              <span className="text-emerald-400 font-bold font-mono text-[11px]">ONLINE (2.5s)</span>
+          <div className="flex items-center gap-2.5">
+            <div
+              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-50 dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-400"
+              title="Telemetry polling interval"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              <span>Telemetry live</span>
+              <span className="text-slate-300 dark:text-zinc-600">·</span>
+              <span className="font-mono text-slate-800 dark:text-zinc-300">2.5s</span>
             </div>
 
-            {/* AI Ensemble Status Badge */}
-            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/25 text-xs text-blue-300">
-              <ShieldCheck size={14} className="text-blue-400" />
-              <span className="font-mono text-[11px] font-semibold">3/3 ML ENSEMBLES ACTIVE</span>
+            <div className="hidden md:flex items-center px-2.5 py-1 rounded-md bg-slate-50 dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 text-xs font-mono text-slate-700 dark:text-zinc-300 tabular-nums">
+              {currentTime}
             </div>
 
-            {/* Industrial Digital Clock */}
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 font-mono text-xs">
-              <Clock size={13} className="text-slate-400" />
-              <span className="tabular-nums font-semibold tracking-wider text-slate-100">{currentTime}</span>
-              <span className="text-[10px] text-slate-400">LCL</span>
-            </div>
-
-            {/* Plant Selector */}
             <PlantSelector />
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 dark:bg-[#11141a] dark:hover:bg-zinc-800 border border-slate-200 dark:border-zinc-800 text-xs font-medium text-slate-700 dark:text-zinc-300 transition-colors cursor-pointer"
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            >
+              {theme === 'dark' ? (
+                <>
+                  <Sun size={14} className="text-amber-400" aria-hidden="true" />
+                  <span className="hidden lg:inline">Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon size={14} className="text-slate-600" aria-hidden="true" />
+                  <span className="hidden lg:inline">Dark</span>
+                </>
+              )}
+            </button>
           </div>
         </header>
 
-        {/* Page Content Viewport */}
-        <main className="flex-1 overflow-y-auto bg-[#070b14] industrial-grid-bg">
-          <div className="p-4 md:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-            {children}
-          </div>
+        {/* Scrollable Viewport */}
+        <main className="flex-1 overflow-y-auto bg-[#f4f5f7] dark:bg-[#0b0d11]">
+          <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-6">{children}</div>
         </main>
       </div>
     </div>
   );
 }
 
-// ─── Plant Selector Component ─────────────────────────────────────────────────
 function PlantSelector() {
   const { selectedPlant, setSelectedPlant } = useAppStore();
 
   const plants = [
-    { id: 'plant-1', name: 'Alpha Facility · Detroit', code: 'FAC-DET-01' },
-    { id: 'plant-2', name: 'Beta Facility · Cleveland', code: 'FAC-CLE-02' },
+    { id: 'plant-1', name: 'Alpha Facility · Detroit' },
+    { id: 'plant-2', name: 'Beta Facility · Cleveland' },
   ];
 
   return (
@@ -273,17 +288,19 @@ function PlantSelector() {
       <select
         id="plant-selector"
         value={selectedPlant}
-        onChange={e => setSelectedPlant(e.target.value)}
-        className="appearance-none bg-slate-900 border border-slate-700/80 text-slate-200 text-xs font-medium rounded-lg pl-3 pr-8 py-1.5 focus:outline-none focus:border-blue-500 cursor-pointer shadow-sm hover:border-slate-600 transition-colors"
+        onChange={(e) => setSelectedPlant(e.target.value)}
+        className="appearance-none bg-slate-50 dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 text-xs font-medium rounded-md pl-3 pr-7 py-1.5 focus:outline-none focus:border-blue-500 cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
         aria-label="Select production facility"
       >
-        {plants.map(p => (
-          <option key={p.id} value={p.id}>{p.name}</option>
+        {plants.map((p) => (
+          <option key={p.id} value={p.id} className="bg-white dark:bg-[#11141a]">
+            {p.name}
+          </option>
         ))}
       </select>
       <ChevronDown
         size={13}
-        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500 pointer-events-none"
         aria-hidden="true"
       />
     </div>

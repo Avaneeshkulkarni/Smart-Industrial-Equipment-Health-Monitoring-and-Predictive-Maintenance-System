@@ -1,12 +1,19 @@
 import React, { useState, useMemo } from 'react';
 import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-  ReferenceLine, ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine,
+  ResponsiveContainer,
 } from 'recharts';
 import { useQuery } from '@tanstack/react-query';
 import type { SensorParameter } from '../../types';
 import { getChartDataFromReadings, computeSeriesStats, type TimeWindow } from '../../utils/chartData';
 import { fetchHistoricalReadings } from '../../services/sensorApi';
+import { useAppStore } from '../../store/appStore';
 import { clsx } from 'clsx';
 
 interface SensorChartProps {
@@ -17,17 +24,14 @@ interface SensorChartProps {
 
 const TIME_WINDOWS: TimeWindow[] = ['1H', '6H', '24H', '7D', '30D'];
 
-/**
- * SensorChart — Recharts time-series with 1H/6H/24H/7D/30D toggle.
- * Shows current value, avg, min, max and threshold reference lines.
- * Now fetches data from the backend API.
- */
 export function SensorChart({
   equipmentId,
   parameter,
   className,
 }: SensorChartProps): React.ReactElement {
   const [window, setWindow] = useState<TimeWindow>('24H');
+  const theme = useAppStore((s) => s.theme);
+  const isLight = theme === 'light';
 
   const { data: readings = [] } = useQuery({
     queryKey: ['historicalReadings', equipmentId, parameter.key, window],
@@ -36,48 +40,62 @@ export function SensorChart({
   });
 
   const data = useMemo(
-    () => getChartDataFromReadings(readings, parameter.key, window, parameter.warningThreshold, parameter.criticalThreshold),
-    [readings, parameter.key, window, parameter.warningThreshold, parameter.criticalThreshold],
+    () =>
+      getChartDataFromReadings(
+        readings,
+        parameter.key,
+        window,
+        parameter.warningThreshold,
+        parameter.criticalThreshold
+      ),
+    [readings, parameter.key, window, parameter.warningThreshold, parameter.criticalThreshold]
   );
 
   const stats = useMemo(() => computeSeriesStats(data), [data]);
 
   const strokeColor = (() => {
-    if (stats.current >= parameter.criticalThreshold) return '#f87171';
-    if (stats.current >= parameter.warningThreshold) return '#fbbf24';
-    return '#60a5fa';
+    if (stats.current >= parameter.criticalThreshold) return isLight ? '#dc2626' : '#ef4444';
+    if (stats.current >= parameter.warningThreshold) return isLight ? '#d97706' : '#f59e0b';
+    return isLight ? '#2563eb' : '#3b82f6';
   })();
 
+  const gridStroke = isLight ? '#e2e8f0' : '#1e222c';
+  const axisStroke = isLight ? '#cbd5e1' : '#27272a';
+  const tickStroke = isLight ? '#475569' : '#71717a';
+
   return (
-    <div className={clsx('industrial-card rounded-2xl border border-slate-800/80 p-5 shadow-lg', className)}>
-      {/* Header */}
-      <div className="flex items-center justify-between mb-4 gap-4 flex-wrap">
+    <div
+      className={clsx(
+        'bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-4',
+        className
+      )}
+    >
+      <div className="flex items-center justify-between mb-3 gap-4 flex-wrap">
         <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">{parameter.label}</h3>
-            <span className="text-[10px] font-mono text-cyan-400 bg-cyan-950/40 border border-cyan-800/50 rounded px-1.5 py-0.2">
-              HISTORICAL
+          <h3 className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+            {parameter.label}
+          </h3>
+          <p className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 mt-0.5 tabular-nums">
+            Cur{' '}
+            <span className="text-slate-900 dark:text-zinc-100 font-medium">
+              {stats.current} {parameter.unit}
             </span>
-          </div>
-          <p className="text-[11px] font-mono text-slate-400 mt-1">
-            CUR: <span className="text-slate-100 font-semibold">{stats.current} {parameter.unit}</span>
-            {' '}· AVG: <span className="text-slate-300">{stats.avg}</span>
-            {' '}· MIN: <span className="text-slate-300">{stats.min}</span>
-            {' '}· MAX: <span className="text-slate-300">{stats.max}</span>
+            {' · '}Avg {stats.avg}
+            {' · '}Min {stats.min}
+            {' · '}Max {stats.max}
           </p>
         </div>
 
-        {/* Time window toggle */}
-        <div className="flex items-center gap-1 bg-slate-950/80 border border-slate-800/80 rounded-lg p-1">
-          {TIME_WINDOWS.map(w => (
+        <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-0.5">
+          {TIME_WINDOWS.map((w) => (
             <button
               key={w}
               onClick={() => setWindow(w)}
               className={clsx(
-                'px-2 py-0.5 rounded text-[11px] font-mono font-semibold transition-all',
+                'px-2 py-0.5 rounded text-[11px] font-mono transition-colors cursor-pointer',
                 window === w
-                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50',
+                  ? 'bg-white text-slate-900 shadow-xs font-medium dark:bg-zinc-800 dark:text-zinc-100'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-zinc-500 dark:hover:text-zinc-300'
               )}
               aria-pressed={window === w}
               aria-label={`Show ${w} data`}
@@ -88,59 +106,59 @@ export function SensorChart({
         </div>
       </div>
 
-      {/* Chart */}
       <div className="h-44">
         {data.length > 0 ? (
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+            <LineChart data={data} margin={{ top: 4, right: 6, bottom: 0, left: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
               <XAxis
                 dataKey="displayTime"
-                tick={{ fontSize: 10, fill: '#64748b' }}
+                tick={{ fontSize: 10, fill: tickStroke }}
                 tickLine={false}
-                axisLine={{ stroke: '#1e293b' }}
+                axisLine={{ stroke: axisStroke }}
                 interval="preserveStartEnd"
               />
               <YAxis
-                tick={{ fontSize: 10, fill: '#64748b' }}
+                tick={{ fontSize: 10, fill: tickStroke }}
                 tickLine={false}
-                axisLine={{ stroke: '#1e293b' }}
-                width={45}
-                tickFormatter={v => `${v}${parameter.unit ? ` ${parameter.unit}` : ''}`}
+                axisLine={{ stroke: axisStroke }}
+                width={46}
+                tickFormatter={(v) => `${v}${parameter.unit ? ` ${parameter.unit}` : ''}`}
               />
               <Tooltip
                 contentStyle={{
-                  backgroundColor: '#0f172a',
-                  border: '1px solid #334155',
-                  borderRadius: '8px',
+                  backgroundColor: isLight ? '#ffffff' : '#161a22',
+                  border: `1px solid ${isLight ? '#cbd5e1' : '#27272a'}`,
+                  borderRadius: '6px',
                   fontSize: 12,
                 }}
-                labelStyle={{ color: '#94a3b8' }}
-                itemStyle={{ color: '#e2e8f0' }}
-                formatter={(v: any) => [`${v} ${parameter.unit}`, parameter.label]}
+                labelStyle={{ color: isLight ? '#475569' : '#a1a1aa' }}
+                itemStyle={{ color: isLight ? '#0f172a' : '#f4f4f5' }}
+                formatter={(v: unknown) => [`${v} ${parameter.unit}`, parameter.label]}
               />
 
-              {/* Threshold reference lines */}
               <ReferenceLine
                 y={parameter.warningThreshold}
-                stroke="#fbbf24"
+                stroke="#d97706"
                 strokeDasharray="4 4"
                 strokeWidth={1}
-                label={{ value: 'Warn', position: 'insideTopRight', fontSize: 10, fill: '#fbbf24' }}
+                strokeOpacity={0.65}
+                label={{ value: 'Warn', position: 'insideTopRight', fontSize: 10, fill: '#d97706' }}
               />
               <ReferenceLine
                 y={parameter.criticalThreshold}
-                stroke="#f87171"
+                stroke="#dc2626"
                 strokeDasharray="4 4"
                 strokeWidth={1}
-                label={{ value: 'Crit', position: 'insideTopRight', fontSize: 10, fill: '#f87171' }}
+                strokeOpacity={0.65}
+                label={{ value: 'Crit', position: 'insideTopRight', fontSize: 10, fill: '#dc2626' }}
               />
 
               <Line
                 type="monotone"
                 dataKey="value"
                 stroke={strokeColor}
-                strokeWidth={2}
+                strokeWidth={1.75}
                 dot={false}
                 activeDot={{ r: 3, fill: strokeColor }}
                 isAnimationActive={false}
@@ -148,8 +166,8 @@ export function SensorChart({
             </LineChart>
           </ResponsiveContainer>
         ) : (
-          <div className="h-full flex items-center justify-center text-slate-500 text-sm">
-            No data available for this window
+          <div className="h-full flex items-center justify-center text-slate-400 dark:text-zinc-500 text-xs">
+            No telemetry data for this window
           </div>
         )}
       </div>

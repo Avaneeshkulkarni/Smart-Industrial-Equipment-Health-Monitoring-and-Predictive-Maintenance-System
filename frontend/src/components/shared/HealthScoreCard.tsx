@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
 import { getHealthStatus, getStatusColor } from '../../utils/health';
+import { useAppStore } from '../../store/appStore';
 import { clsx } from 'clsx';
 
 interface HealthScoreCardProps {
@@ -12,15 +13,11 @@ interface HealthScoreCardProps {
 }
 
 const SIZE_CONFIG = {
-  sm: { ring: 72, strokeWidth: 6, textSize: 'text-xl', labelSize: 'text-xs' },
-  md: { ring: 120, strokeWidth: 10, textSize: 'text-3xl', labelSize: 'text-sm' },
-  lg: { ring: 160, strokeWidth: 12, textSize: 'text-5xl', labelSize: 'text-base' },
+  sm: { ring: 72,  textSize: 'text-xl',  labelSize: 'text-xs' },
+  md: { ring: 120, textSize: 'text-3xl', labelSize: 'text-xs' },
+  lg: { ring: 148, textSize: 'text-4xl', labelSize: 'text-xs' },
 };
 
-/**
- * HealthScoreCard — Reusable radial health score gauge.
- * Thresholds from central config: ≥90 healthy, ≥70 warning, <70 critical.
- */
 export function HealthScoreCard({
   score,
   size = 'md',
@@ -28,24 +25,25 @@ export function HealthScoreCard({
   showRing = true,
   className,
 }: HealthScoreCardProps): React.ReactElement {
+  const theme = useAppStore((s) => s.theme);
   const status = getHealthStatus(score);
-  const color = getStatusColor(status);
+  const color = getStatusColor(status, theme);
+  const trackColor = theme === 'light' ? '#e2e8f0' : '#27272a';
   const config = SIZE_CONFIG[size];
 
-  const data = useMemo(() => [
-    { value: score },
-    { value: 100 - score },
-  ], [score]);
+  const data = useMemo(() => [{ value: score }, { value: Math.max(0, 100 - score) }], [score]);
 
   if (!showRing) {
     return (
       <div className={clsx('text-center', className)}>
-        <span className={clsx(config.textSize, 'font-bold tabular-nums')} style={{ color }}>
+        <span className={clsx(config.textSize, 'font-semibold font-mono tabular-nums')} style={{ color }}>
           {Math.round(score)}
         </span>
-        <span className={clsx(config.textSize, 'text-slate-400')}>%</span>
+        <span className={clsx(config.textSize, 'text-slate-400 dark:text-zinc-500')}>%</span>
         {showLabel && (
-          <p className={clsx(config.labelSize, 'text-slate-400 mt-0.5 capitalize')}>{status}</p>
+          <p className={clsx(config.labelSize, 'text-slate-500 dark:text-zinc-400 mt-0.5 capitalize')}>
+            {status}
+          </p>
         )}
       </div>
     );
@@ -62,23 +60,28 @@ export function HealthScoreCard({
               cy="50%"
               startAngle={90}
               endAngle={-270}
-              innerRadius="72%"
+              innerRadius="74%"
               outerRadius="92%"
               dataKey="value"
               strokeWidth={0}
+              isAnimationActive={false}
             >
               <Cell fill={color} />
-              <Cell fill="#1e293b" />
+              <Cell fill={trackColor} />
             </Pie>
           </PieChart>
         </ResponsiveContainer>
 
-        {/* Centered score */}
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className={clsx(config.textSize, 'font-bold tabular-nums leading-none')} style={{ color }}>
+          <span
+            className={clsx(config.textSize, 'font-semibold font-mono tabular-nums leading-none')}
+            style={{ color }}
+          >
             {Math.round(score)}
           </span>
-          <span className="text-slate-400 text-xs leading-none mt-0.5">/ 100</span>
+          <span className="text-slate-400 dark:text-zinc-500 text-[11px] font-mono leading-none mt-1">
+            / 100
+          </span>
         </div>
       </div>
 
@@ -86,9 +89,12 @@ export function HealthScoreCard({
         <span
           className={clsx(
             config.labelSize,
-            'font-semibold capitalize mt-1',
-            status === 'healthy' ? 'text-emerald-400' :
-            status === 'warning' ? 'text-amber-400' : 'text-red-400',
+            'font-medium capitalize mt-1.5',
+            status === 'healthy'
+              ? 'text-emerald-700 dark:text-emerald-400'
+              : status === 'warning'
+              ? 'text-amber-700 dark:text-amber-400'
+              : 'text-red-700 dark:text-red-400'
           )}
         >
           {status}
