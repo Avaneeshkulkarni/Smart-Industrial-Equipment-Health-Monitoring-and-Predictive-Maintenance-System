@@ -12,6 +12,7 @@ import {
   Activity,
   Sun,
   Moon,
+  Mail,
 } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { clsx } from 'clsx';
@@ -20,12 +21,14 @@ const NAV_ITEMS = [
   { to: '/dashboard',      icon: LayoutDashboard, label: 'Overview' },
   { to: '/equipment',      icon: Cpu,             label: 'Equipment Fleet' },
   { to: '/upload-dataset', icon: Upload,          label: 'Batch CSV Analysis' },
+  { to: '/alert-settings', icon: Mail,            label: 'Email Alerts' },
 ];
 
 const PAGE_TITLES: Record<string, string> = {
   '/dashboard': 'Plant Overview',
   '/equipment': 'Equipment Fleet',
   '/upload-dataset': 'Batch CSV Analysis',
+  '/alert-settings': 'Email Alert Settings',
 };
 
 interface DashboardLayoutProps {

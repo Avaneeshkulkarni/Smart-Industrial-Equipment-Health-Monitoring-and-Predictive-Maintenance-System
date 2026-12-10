@@ -9,12 +9,18 @@ This ensures live sensor readings and ML model inference update continuously in 
 """
 
 import asyncio
+import logging
 import random
 from datetime import datetime
 from typing import Dict, Any
 
 from app.database import SessionLocal
+from app.models.notification import AlertRecipient as AlertRecipientModel
 from app.models.sensor import SensorReading as SensorReadingModel
+from app.services.alert_notifier import evaluate_equipment_by_id_bg
+from app.services.ml_inference import ml_registry
+
+logger = logging.getLogger("predictx.telemetry")
 
 # Initial physical state baselines for the 9 active equipment
 EQUIPMENT_PROFILES: Dict[str, Dict[str, Any]] = {
@@ -146,6 +152,71 @@ EQUIPMENT_PROFILES: Dict[str, Dict[str, Any]] = {
 
 _running = False
 _task = None
+_eval_in_progress = False
+
+
+def _evaluate_registered_equipment():
+    """
+    Checks equipment that have active email recipients configured and dispatches
+    automated alerts when critical thresholds or ML failures are detected.
+    Runs in a worker thread so SMTP and ML calls never block the asyncio loop.
+    """
+    global _eval_in_progress
+    if _eval_in_progress:
+        return
+    _eval_in_progress = True
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(AlertRecipientModel.equipment_id)
+            .filter(AlertRecipientModel.is_active == True)  # noqa: E712
+            .distinct()
+            .all()
+        )
+        eq_ids = [r[0] for r in rows]
+    except Exception as exc:
+        logger.debug("Skipping background alert check: %s", exc)
+        eq_ids = []
+    finally:
+        db.close()
+
+    try:
+        for eq_id in eq_ids:
+            profile = EQUIPMENT_PROFILES.get(eq_id)
+            values = None
+            ml_result = None
+            if profile:
+                eq_type = profile["type"]
+                values = {
+                    "vibration_rms": round(profile["vibration_rms"], 2),
+                    "temperature_motor": round(profile["temperature_motor"], 1),
+                    "current_phase_avg": round(profile["current_phase_avg"], 1),
+                    "pressure_level": round(profile["pressure_level"], 2),
+                    "rpm": round(profile["rpm"], 0),
+                    "ambient_temp": round(profile.get("ambient_temp", 22.0), 1),
+                    "hours_since_maintenance": profile.get("hours_since_maintenance", 120.0),
+                    "vibration": round(profile["vibration_rms"], 2),
+                    "temperature": round(profile["temperature_motor"], 1),
+                    "spindleTemperature": round(profile["temperature_motor"], 1),
+                    "pressure": round(profile["pressure_level"], 2),
+                    "current": round(profile["current_phase_avg"], 1),
+                    "motorCurrent": round(profile["current_phase_avg"], 1),
+                    "speed": round(profile["rpm"], 0),
+                    "spindleSpeed": round(profile["rpm"], 0),
+                }
+                if "flowRate" in profile:
+                    values["flowRate"] = round(profile["flowRate"], 1)
+                if "toolWear" in profile:
+                    values["toolWear"] = round(profile["toolWear"], 3)
+
+                if ml_registry.is_available(eq_type):
+                    try:
+                        ml_result = ml_registry.predict(eq_type, values)
+                    except Exception:
+                        ml_result = None
+            evaluate_equipment_by_id_bg(eq_id, values, ml_result)
+    finally:
+        _eval_in_progress = False
 
 
 def _drift_value(current: float, min_val: float, max_val: float, max_delta: float) -> float:
@@ -232,6 +303,9 @@ async def run_telemetry_loop(interval_seconds: float = 2.5):
 
                 # Clean up old records periodically (every 40 ticks = ~100s)
                 tick_count += 1
+                if tick_count % 4 == 0:
+                    asyncio.create_task(asyncio.to_thread(_evaluate_registered_equipment))
+
                 if tick_count % 40 == 0:
                     for eq_id in EQUIPMENT_PROFILES.keys():
                         # Keep latest 100 rows per equipment

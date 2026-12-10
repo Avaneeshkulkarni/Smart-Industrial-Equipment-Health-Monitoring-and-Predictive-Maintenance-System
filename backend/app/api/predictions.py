@@ -7,7 +7,7 @@ Delivers genuine machine learning predictions and health scores for:
 """
 
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -19,6 +19,7 @@ from app.schemas.prediction import (
     RULPredictionSchema,
     FaultPredictionSchema,
 )
+from app.services.alert_notifier import evaluate_equipment_by_id_bg
 from app.services.ml_inference import ml_registry
 
 router = APIRouter(prefix="/api/equipment", tags=["predictions"])
@@ -158,7 +159,11 @@ def _compute_rul_from_health(equipment_id: str, health_score: float, confidence:
 
 
 @router.get("/{equipment_id}/predictions", response_model=PredictionSchema)
-def get_predictions(equipment_id: str, db: Session = Depends(get_db)):
+def get_predictions(
+    equipment_id: str,
+    background_tasks: BackgroundTasks = None,
+    db: Session = Depends(get_db),
+):
     equipment = db.query(EquipmentModel).filter(EquipmentModel.id == equipment_id).first()
     if not equipment:
         raise HTTPException(status_code=404, detail="Equipment not found")
@@ -173,6 +178,11 @@ def get_predictions(equipment_id: str, db: Session = Depends(get_db)):
             accuracy = float(result.get("modelMetadata", {}).get("accuracy", 0.95))
             faults = _generate_fault_breakdown(norm_type, result)
             rul = _compute_rul_from_health(equipment_id, result["healthScore"], accuracy)
+
+            if background_tasks is not None:
+                background_tasks.add_task(
+                    evaluate_equipment_by_id_bg, equipment_id, current_telemetry, result
+                )
 
             return PredictionSchema(
                 equipmentId=equipment_id,

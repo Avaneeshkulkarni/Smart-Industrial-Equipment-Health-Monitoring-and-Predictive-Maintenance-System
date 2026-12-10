@@ -10,7 +10,7 @@ from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from typing import Optional, List, Dict, Any
 import pandas as pd
-from fastapi import APIRouter, HTTPException, Depends, Request, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends, Request, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from app.database import get_db
 from app.models.equipment import Equipment as EquipmentModel
 from app.models.sensor import SensorReading as SensorModel
 from app.api.predictions import _generate_fault_breakdown, _compute_rul_from_health
+from app.services.alert_notifier import evaluate_equipment_by_id_bg
 from app.services.ml_inference import ml_registry, _classify_health_status
 
 router = APIRouter(prefix="/api/ml", tags=["ml"])
@@ -123,7 +124,11 @@ def get_model_metadata(equipment_type: str):
 
 
 @router.get("/equipment/{equipment_id}/inference")
-def get_equipment_live_inference(equipment_id: str, db: Session = Depends(get_db)):
+def get_equipment_live_inference(
+    equipment_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     """
     Runs live ML inference on the latest recorded telemetry from the database
     for the specified equipment.
@@ -185,6 +190,7 @@ def get_equipment_live_inference(equipment_id: str, db: Session = Depends(get_db
         result["equipmentName"] = equipment.name
         result["equipmentType"] = equipment.type
         result["normalizedType"] = norm_type
+        background_tasks.add_task(evaluate_equipment_by_id_bg, equipment_id, merged, result)
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Inference error: {str(e)}")

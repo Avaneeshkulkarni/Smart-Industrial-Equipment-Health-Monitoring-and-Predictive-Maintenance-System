@@ -5,12 +5,15 @@ CORS middleware reads allowed origins from the ALLOWED_ORIGINS environment
 variable (comma-separated). Defaults to localhost:5173 for local dev.
 """
 
+import logging
 import os
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional
 
+from app.database import Base, engine
+import app.models  # noqa: F401 — ensure all SQLAlchemy models are registered
 from app.api.equipment import router as equipment_router
 from app.api.sensors import router as sensors_router
 from app.api.alerts import router as alerts_router
@@ -18,10 +21,16 @@ from app.api.predictions import router as predictions_router
 from app.api.maintenance import router as maintenance_router
 from app.api.analytics import router as analytics_router
 from app.api.ml import router as ml_router, predict_csv as ml_predict_csv
+from app.api.notifications import router as notifications_router
 
 from app.services.telemetry_streamer import start_telemetry_streamer, stop_telemetry_streamer
 
 load_dotenv()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
 
 app = FastAPI(
     title="PredictX API",
@@ -31,6 +40,7 @@ app = FastAPI(
 
 @app.on_event("startup")
 async def on_startup():
+    Base.metadata.create_all(bind=engine)
     start_telemetry_streamer()
 
 @app.on_event("shutdown")
@@ -57,6 +67,7 @@ app.include_router(predictions_router)
 app.include_router(maintenance_router)
 app.include_router(analytics_router)
 app.include_router(ml_router)
+app.include_router(notifications_router)
 
 
 @app.get("/")

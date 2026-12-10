@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Mail } from 'lucide-react';
 import { fetchEquipmentById } from '../services/equipmentApi';
 import { fetchCurrentReadings } from '../services/sensorApi';
 import { fetchPredictions } from '../services/predictionApi';
@@ -195,15 +195,24 @@ export function EquipmentDetails(): React.ReactElement {
 
       {/* Active Alerts */}
       <section aria-label="Active alerts">
-        <div className="flex items-center gap-2 mb-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-            Active Alerts
-          </h2>
-          {activeAlerts.length > 0 && (
-            <span className="px-1.5 py-0.5 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 text-[11px] font-mono rounded border border-red-200 dark:border-red-500/25">
-              {activeAlerts.length}
-            </span>
-          )}
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+              Active Alerts
+            </h2>
+            {activeAlerts.length > 0 && (
+              <span className="px-1.5 py-0.5 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 text-[11px] font-mono rounded border border-red-200 dark:border-red-500/25">
+                {activeAlerts.length}
+              </span>
+            )}
+          </div>
+          <Link
+            to={`/alert-settings?equipmentId=${encodeURIComponent(equipment.id)}`}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white dark:bg-[#111317] text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 transition-colors"
+          >
+            <Mail className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+            Configure Email Alerts
+          </Link>
         </div>
         <AlertPanel
           alerts={activeAlerts}

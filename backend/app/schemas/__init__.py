@@ -11,6 +11,10 @@ from app.schemas.maintenance import (
 from app.schemas.analytics import (
     AnalyticsSummarySchema, EquipmentTypeMetricSchema, HealthDistributionPointSchema
 )
+from app.schemas.notification import (
+    AlertRecipientCreate, AlertRecipientUpdate, AlertRecipientSchema,
+    EmailNotificationLogSchema, SmtpConfigStatusSchema, TestEmailRequest,
+)
 
 __all__ = [
     "EquipmentSchema", "PlantSchema",
@@ -19,4 +23,6 @@ __all__ = [
     "FaultPredictionSchema", "RULPredictionSchema", "PredictionSchema",
     "MaintenanceRecommendationSchema", "WorkOrderSchema", "MaintenanceRecordSchema",
     "AnalyticsSummarySchema", "EquipmentTypeMetricSchema", "HealthDistributionPointSchema",
+    "AlertRecipientCreate", "AlertRecipientUpdate", "AlertRecipientSchema",
+    "EmailNotificationLogSchema", "SmtpConfigStatusSchema", "TestEmailRequest",
 ]
