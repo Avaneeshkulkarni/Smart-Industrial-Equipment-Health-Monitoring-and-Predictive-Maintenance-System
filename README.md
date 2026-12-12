@@ -21,8 +21,9 @@ PredictX is an end-to-end industrial IoT monitoring and AI-powered predictive ma
                  ▼
 ┌─────────────────────────────────────────────────────────┐
 │           Genuine ML Multi-Signal Inference             │
-│  • CNC Machine:    cnc_complete_system.pkl              │
-│  • Compressor:     compressor_predictive_model.pkl      │
+│  • Robotic Arm:      ml_models/robotic_arm/             │
+│  • CNC Machine:      cnc_complete_system.pkl            │
+│  • Compressor:       compressor_predictive_...model.pkl │
 │  • Centrifugal Pump: pump_predictive_maintenance.pkl    │
 │  [XGBoost 24h Risk + IsoForest Anomaly + Keras LSTM]    │
 └─────────────────────────────────────────────────────────┘
@@ -42,65 +43,57 @@ Before getting started, make sure you have the following installed:
 
 ---
 
-## 🚀 Quick Start Guide
+## 🚀 Quick Start & Manual Server Startup
 
-### Step 1: Set Up and Run the Backend Server
+You need **two terminals** (one for the FastAPI backend, one for the Vite React frontend).
 
-Open a terminal (PowerShell or Bash) and navigate to the `backend` folder:
+### Terminal 1: Start the FastAPI Backend (`http://localhost:8000`)
 
-```bash
-cd backend
-```
+The project's Python virtual environment (`.venv`) is located in the **repository root**. Always use `.venv` instead of global `python` to avoid FastAPI/ML package conflicts.
 
-#### 1. Create and Activate a Virtual Environment
-
-**Windows (PowerShell):**
+#### First-Time Setup (only needed once)
+**Windows (PowerShell, from repository root):**
 ```powershell
 python -m venv .venv
-..\.venv\Scripts\Activate.ps1
-```
-
-**macOS / Linux:**
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-#### 2. Install Dependencies
-
-```bash
-pip install -r requirements.txt
+.\.venv\Scripts\Activate.ps1
+pip install -r backend\requirements.txt
 pip install "xgboost<3.0.0" keras torch --index-url https://download.pytorch.org/whl/cpu
 ```
 
-#### 3. Initialize & Seed the Database
+**macOS / Linux (from repository root):**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements.txt
+pip install "xgboost<3.0.0" keras torch --index-url https://download.pytorch.org/whl/cpu
+```
 
-Run the database seed script to populate factory equipment, sensor telemetry, and historical readings:
+**(Optional) Configure Email Alerts (`backend/.env`):**
+```powershell
+Copy-Item backend\.env.example backend\.env
+```
+Edit `backend/.env` and set your Gmail address and 16-character Google App Password in `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM_EMAIL` (leave `DATABASE_URL` commented out to use local SQLite `backend/predictx.db`).
 
+**(Optional) Re-seed Local SQLite Database (from `backend/`):**
+```powershell
+cd backend
+$env:PYTHONIOENCODING="utf-8"
+..\.venv\Scripts\python.exe -m app.seed
+```
+
+#### Every Time You Start the Backend Manually
 **Windows (PowerShell):**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; python -m app.seed
+cd backend
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 ```
+
+*(Alternatively, activate `.venv` from the repo root with `.\.venv\Scripts\Activate.ps1`, then `cd backend` and `python -m uvicorn app.main:app --reload --port 8000`.)*
 
 **macOS / Linux:**
 ```bash
-python -m app.seed
-```
-
-You should see output ending with:
-```
-[OK] CNCMachineMLService loaded successfully.
-[OK] CompressorMLService loaded successfully.
-[OK] PumpMLService loaded successfully.
-✅ Seed complete!
-```
-
-#### 4. Start the FastAPI Backend
-
-Run the server on port `8000`:
-
-```bash
-python -m uvicorn app.main:app --reload --port 8000
+cd backend
+../.venv/bin/python -m uvicorn app.main:app --reload --port 8000
 ```
 
 * **API Base URL**: `http://localhost:8000/api`
@@ -109,42 +102,31 @@ python -m uvicorn app.main:app --reload --port 8000
 
 ---
 
-### Step 2: Set Up and Run the Frontend Dashboard
+### Terminal 2: Start the Frontend Dashboard (`http://localhost:5173`)
 
-Open a **new terminal tab or window** and navigate to the `frontend` folder:
+Open a **new terminal** and navigate to `frontend/`:
 
-```bash
+```powershell
 cd frontend
 ```
 
-#### 1. Install Dependencies
-
-```bash
+#### First-Time Setup (or after dependency updates in `package.json`)
+```powershell
 npm install
 ```
 
-#### 2. Configure Environment (Optional)
-
-The frontend defaults to connecting to `http://localhost:8000/api`. If needed, you can create a local environment file:
-
-**Windows (PowerShell):**
+**(Optional) Frontend Environment File:**
 ```powershell
 Copy-Item .env.example .env.local
 ```
+*(Defaults to `http://localhost:8000/api` if omitted.)*
 
-**macOS / Linux:**
-```bash
-cp .env.example .env.local
-```
-
-#### 3. Start the Development Server
-
-```bash
+#### Every Time You Start the Frontend Manually
+```powershell
 npm run dev
 ```
 
-The frontend dashboard will be live at:
-👉 **`http://localhost:5173`**
+Open **`http://localhost:5173`** in your browser *(use `localhost:5173` rather than `127.0.0.1:5173` on Windows, since Vite binds IPv6 loopback `::1` by default)*.
 
 ---
 
@@ -174,31 +156,35 @@ Once both servers are running, test that real machine learning predictions are a
 
 ```
 Smart-Industrial-Equipment-Health-Monitoring-and-Predictive-Maintenance-System/
-├── cnc_complete_system.pkl                      # Trained CNC Machine Tri-Signal model bundle
-├── compressor_predictive_maintenance_model.pkl  # Trained Compressor Tri-Signal model bundle
-├── pump_predictive_maintenance.pkl              # Trained Pump Tri-Signal model bundle
+├── .venv/                                       # Python virtual environment (project root)
 ├── MODEL_ARTIFACT_INVENTORY.md                  # Detailed inventory of machine learning models
 ├── README.md                                    # Project documentation and execution instructions
 │
 ├── backend/                                     # FastAPI Backend Service
+│   ├── .env.example                             # Template for database, CORS, and SMTP settings
 │   ├── app/
-│   │   ├── api/                                 # Endpoints (equipment, sensors, predictions, ml)
-│   │   ├── ml_models/                           # Directory storing serialized models (.pkl)
+│   │   ├── api/                                 # Endpoints (equipment, sensors, predictions, ml, notifications)
+│   │   ├── ml_models/                           # Serialized ML models (robotic_arm, cnc_machine, compressor, pump)
 │   │   ├── models/                              # SQLAlchemy ORM database models
-│   │   ├── schemas/                             # Pydantic schemas
+│   │   ├── schemas/                             # Pydantic request/response schemas
 │   │   ├── services/
-│   │   │   └── ml_inference.py                  # Core inference engine and ModelRegistry
+│   │   │   ├── ml_inference.py                  # Core multi-signal inference engine and ModelRegistry
+│   │   │   ├── email_service.py                 # SMTP HTML/plaintext email sender
+│   │   │   ├── alert_notifier.py                # Automated critical threshold & ML alert evaluator
+│   │   │   └── telemetry_streamer.py            # Background live telemetry & alert monitoring loop
 │   │   ├── database.py                          # Database connection and session management
 │   │   ├── main.py                              # FastAPI entrypoint and CORS setup
 │   │   └── seed.py                              # Database initialization and telemetry generator
+│   ├── tests/
+│   │   └── test_email_alerts.py                 # End-to-end automated email alerting tests
 │   └── requirements.txt                         # Python dependencies
 │
 └── frontend/                                    # React 19 + TypeScript + Vite Dashboard
     ├── src/
     │   ├── components/                          # UI components, charts, and alert panels
-    │   ├── pages/                               # Views (Dashboard, EquipmentList, EquipmentDetails)
-    │   ├── services/                            # API clients (equipmentApi, predictionApi, mlApi)
-    │   ├── store/                               # Zustand global client state
+    │   ├── pages/                               # Views (Dashboard, EquipmentList, EquipmentDetails, AlertSettings)
+    │   ├── services/                            # API clients (equipmentApi, predictionApi, mlApi, notificationApi)
+    │   ├── store/                               # Zustand global client state (auth, theme)
     │   └── types/                               # TypeScript domain type contracts
     ├── package.json
     └── vite.config.ts
@@ -208,29 +194,45 @@ Smart-Industrial-Equipment-Health-Monitoring-and-Predictive-Maintenance-System/
 
 ## 🛠️ Common Troubleshooting
 
-### 1. `XGBoostError: input stream corrupted`
-* **Cause**: XGBoost 3.0+ changed its internal booster serialization format.
-* **Fix**: Install `xgboost<3.0.0` using:
-  ```bash
-  pip install "xgboost<3.0.0"
+### 1. `TypeError: Router.__init__() got an unexpected keyword argument 'on_startup'`
+* **Cause**: Running `python -m uvicorn ...` with the global system Python instead of the project `.venv`.
+* **Fix**: Run from `backend/` using the root virtual environment interpreter directly:
+  ```powershell
+  ..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
   ```
 
-### 2. Keras / PyTorch Backend Issues
-* **Fix**: The backend automatically sets `KERAS_BACKEND=torch`. Ensure PyTorch CPU is installed:
-  ```bash
-  pip install torch --index-url https://download.pytorch.org/whl/cpu
+### 2. Frontend Fails with `Failed to resolve import "@fontsource-variable/geist..."`
+* **Cause**: New npm packages in `frontend/package.json` haven't been installed locally yet, or Vite was started before `npm install`.
+* **Fix**: Stop Vite (`Ctrl+C`), install packages, and restart:
+  ```powershell
+  cd frontend
+  npm install
+  npm run dev
   ```
 
-### 3. Windows PowerShell Script Execution Policy
+### 3. `WinError 10048` or `Port 5173 is in use`
+* **Cause**: A previous backend (`port 8000`) or Vite (`port 5173`) instance is already running.
+* **Fix**: Stop existing terminal processes (`Ctrl+C` or `Get-NetTCPConnection -LocalPort 8000,5173`) before starting again.
+
+### 4. `XGBoostError: input stream corrupted`
+* **Cause**: XGBoost versions handle legacy pickled booster handles differently; `ml_inference.py` includes a booster state patch, or install `xgboost<3.0.0` in `.venv`.
+
+### 5. Keras / PyTorch Backend Issues
+* **Fix**: The backend automatically sets `KERAS_BACKEND=torch`. Ensure PyTorch CPU is installed inside `.venv`:
+  ```powershell
+  .\.venv\Scripts\pip.exe install torch --index-url https://download.pytorch.org/whl/cpu
+  ```
+
+### 6. Windows PowerShell Script Execution Policy
 * If `.\.venv\Scripts\Activate.ps1` produces a permissions error:
   ```powershell
   Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
   ```
 
-### 4. Build Frontend for Production
-To test production compilation:
-```bash
+### 7. Build & Lint Verification
+```powershell
 cd frontend
+npm run lint
 npm run build
 ```
-This generates an optimized static bundle in `frontend/dist/`.
+Generates an optimized static bundle in `frontend/dist/`.
