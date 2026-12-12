@@ -1,4 +1,4 @@
-import { Activity, Gauge, Wind, Cpu, Bot } from 'lucide-react';
+import { Activity, Gauge, Wind, Cpu, Bot, Zap } from 'lucide-react';
 import type { EquipmentType, SensorParameter } from '../types';
 
 /**
@@ -389,21 +389,87 @@ const equipmentConfig: EquipmentConfig = {
       'Payload Resonance',
     ],
   },
+
+  // ---------------------------------------------------------------------------
+  // ELECTRIC MOTOR
+  // Verified seeded telemetry keys (backend/app/seed.py):
+  // temperature, vibration, current, voltage, rpm, power.
+  // No engineering thresholds/operating ranges are fabricated here.
+  // ---------------------------------------------------------------------------
+  electric_motor: {
+    type: 'electric_motor',
+    displayName: 'Electric Motor',
+    description: 'Three-phase AC induction motor for industrial drive applications.',
+    icon: Zap,
+    idPrefix: 'MTR',
+    parameters: [
+      {
+        key: 'temperature',
+        label: 'Winding Temperature',
+        unit: '°C',
+        category: 'thermal',
+        decimalPlaces: 1,
+      },
+      {
+        key: 'vibration',
+        label: 'Vibration',
+        unit: 'mm/s',
+        category: 'mechanical',
+        decimalPlaces: 2,
+      },
+      {
+        key: 'current',
+        label: 'Current',
+        unit: 'A',
+        category: 'electrical',
+        decimalPlaces: 1,
+      },
+      {
+        key: 'voltage',
+        label: 'Voltage',
+        unit: 'V',
+        category: 'electrical',
+        decimalPlaces: 0,
+      },
+      {
+        key: 'rpm',
+        label: 'Speed',
+        unit: 'RPM',
+        category: 'mechanical',
+        decimalPlaces: 0,
+      },
+      {
+        key: 'power',
+        label: 'Power',
+        unit: 'kW',
+        category: 'electrical',
+        decimalPlaces: 1,
+      },
+    ],
+    failureModes: [],
+  },
 };
 
 export default equipmentConfig;
 
+/** Helper: safely get config entry for known or arbitrary equipment types */
+export function getEquipmentConfigOrNull(type: string | undefined | null): EquipmentConfigEntry | null {
+  if (!type) return null;
+  const key = type.trim().toLowerCase() as EquipmentType;
+  return Object.prototype.hasOwnProperty.call(equipmentConfig, key) ? equipmentConfig[key] : null;
+}
+
 /** Helper: get config entry for a given type */
-export function getEquipmentConfig(type: EquipmentType): EquipmentConfigEntry {
-  return equipmentConfig[type];
+export function getEquipmentConfig(type: EquipmentType): EquipmentConfigEntry | undefined {
+  return getEquipmentConfigOrNull(type) ?? undefined;
 }
 
 /** Helper: get a specific parameter config for a type */
 export function getParameterConfig(type: EquipmentType, paramKey: string): SensorParameter | undefined {
-  return equipmentConfig[type].parameters.find(p => p.key === paramKey);
+  return getEquipmentConfigOrNull(type)?.parameters.find(p => p.key === paramKey);
 }
 
 /** Helper: get all parameter keys for a type */
 export function getParameterKeys(type: EquipmentType): string[] {
-  return equipmentConfig[type].parameters.map(p => p.key);
+  return getEquipmentConfigOrNull(type)?.parameters.map(p => p.key) ?? [];
 }

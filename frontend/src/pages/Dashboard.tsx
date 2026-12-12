@@ -1,359 +1,435 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  XCircle,
-  TrendingUp,
-  ArrowRight,
-  RefreshCw,
-  Cpu,
-  Upload,
-} from 'lucide-react';
+  BarChart,
+  Bar,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from 'recharts';
+import { ServerOff } from 'lucide-react';
 import { fetchEquipment } from '../services/equipmentApi';
-import { fetchAnalyticsSummary, fetchEquipmentTypeMetrics } from '../services/analyticsApi';
+import { useAppStore } from '../store/appStore';
+import { getChartPalette } from '../config/theme';
 import { StatusBadge } from '../components/shared/StatusBadge';
-import { SkeletonCard, ErrorState } from '../components/shared/Feedback';
-import equipmentConfig from '../config/equipmentConfig';
-import { clsx } from 'clsx';
-import type { EquipmentType } from '../types';
+import { EmptyState, ErrorState, SkeletonCard, StaleDataBanner } from '../components/shared/Feedback';
+import { Card, MetricCard } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/Tabs';
+import {
+  TableContainer,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '../components/ui/Table';
+import {
+  computeFleetSummary,
+  formatEquipmentHealthScore,
+  formatEquipmentTypeLabel,
+  normalizeEquipmentCondition,
+  sortEquipmentByPriority,
+} from '../utils/equipment';
+
+type OverviewTab = 'overview' | 'attention';
 
 export function Dashboard(): React.ReactElement {
-  const [categoryFilter, setCategoryFilter] = useState<EquipmentType | null>(null);
+  const [activeTab, setActiveTab] = useState<OverviewTab>('overview');
+  const [showDataTable, setShowDataTable] = useState(false);
+  const theme = useAppStore((s) => s.theme);
+  const palette = useMemo(() => getChartPalette(theme), [theme]);
 
-  const { data: equipment = [], isLoading: eqLoading, error: eqError, refetch, isFetching } = useQuery({
+  const {
+    data: equipment,
+    isLoading,
+    error,
+    dataUpdatedAt,
+    refetch,
+  } = useQuery({
     queryKey: ['equipment'],
-    queryFn: () => fetchEquipment(),
+    queryFn: ({ signal }) => fetchEquipment(undefined, signal),
     refetchInterval: 2500,
+    placeholderData: keepPreviousData,
   });
 
-  const { isLoading: sumLoading } = useQuery({
-    queryKey: ['analyticsSummary'],
-    queryFn: fetchAnalyticsSummary,
-    refetchInterval: 2500,
-  });
+  const hasData = Array.isArray(equipment);
+  const fleet = useMemo(() => (hasData ? equipment : []), [hasData, equipment]);
+  const summary = useMemo(() => computeFleetSummary(fleet), [fleet]);
+  const sortedFleet = useMemo(() => sortEquipmentByPriority(fleet), [fleet]);
 
-  const { data: typeMetrics = [], isLoading: metricsLoading } = useQuery({
-    queryKey: ['equipmentTypeMetrics'],
-    queryFn: fetchEquipmentTypeMetrics,
-    refetchInterval: 2500,
-  });
+  const displayedRows = useMemo(() => {
+    if (activeTab === 'attention') {
+      return sortedFleet.filter((eq) => {
+        const cond = normalizeEquipmentCondition(eq.status);
+        return cond === 'critical' || cond === 'warning' || cond === 'unknown';
+      });
+    }
+    return sortedFleet;
+  }, [activeTab, sortedFleet]);
 
-  const filteredEquipment = categoryFilter
-    ? equipment.filter((e) => e.type === categoryFilter)
-    : equipment;
+  const distributionData = useMemo(() => {
+    if (!hasData || summary.total === 0) return [];
+    const isDark = theme === 'dark';
+    const items = [
+      {
+        key: 'healthy',
+        label: 'Healthy',
+        count: summary.healthy,
+        pct: Math.round((summary.healthy / summary.total) * 100),
+        color: isDark ? '#4ade80' : '#16a34a',
+      },
+      {
+        key: 'warning',
+        label: 'Warning',
+        count: summary.warning,
+        pct: Math.round((summary.warning / summary.total) * 100),
+        color: palette.warning,
+      },
+      {
+        key: 'critical',
+        label: 'Critical',
+        count: summary.critical,
+        pct: Math.round((summary.critical / summary.total) * 100),
+        color: palette.critical,
+      },
+      {
+        key: 'offline',
+        label: 'Offline',
+        count: summary.offline,
+        pct: Math.round((summary.offline / summary.total) * 100),
+        color: isDark ? '#a1a1aa' : '#737373',
+      },
+    ];
+    if (summary.unknown > 0) {
+      items.push({
+        key: 'unknown',
+        label: 'Unknown',
+        count: summary.unknown,
+        pct: Math.round((summary.unknown / summary.total) * 100),
+        color: isDark ? '#737373' : '#525252',
+      });
+    }
+    return items;
+  }, [hasData, summary, theme, palette.warning, palette.critical]);
 
-  const totalEquip = equipment.length;
-  const healthyCount = equipment.filter((e) => e.status === 'healthy').length;
-  const warningCount = equipment.filter((e) => e.status === 'warning').length;
-  const criticalCount = equipment.filter((e) => e.status === 'critical').length;
+  const secondaryContext = useMemo(() => {
+    if (isLoading && !hasData) return 'Loading fleet…';
+    if (error && !hasData) return 'Fleet data unavailable';
+    const parts: string[] = [];
+    if (summary.offline > 0) parts.push(`${summary.offline} offline`);
+    if (summary.unknown > 0) parts.push(`${summary.unknown} unknown`);
+    return parts.length > 0 ? parts.join(' · ') : '0 offline';
+  }, [isLoading, hasData, error, summary.offline, summary.unknown]);
 
-  const equipmentWithHealth = equipment.filter(
-    (e) => typeof e.healthScore === 'number' && e.healthScore > 0
-  );
-  const avgHealth =
-    equipmentWithHealth.length > 0
-      ? Math.round(
-          equipmentWithHealth.reduce((acc, e) => acc + e.healthScore, 0) /
-            equipmentWithHealth.length
-        )
-      : 0;
+  const formatShareContext = (count: number): string => {
+    if (isLoading && !hasData) return 'Loading…';
+    if (error && !hasData) return 'Unavailable';
+    return `${count} of ${summary.total} assets`;
+  };
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-zinc-800/90">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-zinc-100 tracking-tight">
-            Plant Operations Overview
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-            Real-time multi-signal ML health monitoring across active manufacturing equipment
-          </p>
-        </div>
+      {error && hasData && (
+        <StaleDataBanner
+          dataUpdatedAt={dataUpdatedAt}
+          error={error}
+          onRetry={() => refetch()}
+          subject="fleet data"
+        />
+      )}
 
-        <div className="flex items-center gap-2.5">
-          <Link
-            to="/upload-dataset"
-            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md bg-white hover:bg-slate-50 dark:bg-[#11141a] dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-800 transition-colors"
-          >
-            <Upload size={13} className="text-slate-500 dark:text-zinc-400" />
-            Batch CSV Analysis
-          </Link>
-          <button
-            onClick={() => refetch()}
-            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white transition-colors cursor-pointer"
-            aria-label="Refresh telemetry"
-          >
-            <RefreshCw size={13} className={isFetching ? 'animate-spin' : ''} />
-            Refresh
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Strip */}
-      <section aria-label="Key performance indicators">
-        {eqLoading || sumLoading ? (
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <SkeletonCard key={i} />
+      {/* Row 1: Four KPI Cards */}
+      <section aria-label="Fleet summary metrics">
+        {isLoading && !hasData ? (
+          <div className="grid grid-cols-1 @md/workspace:grid-cols-2 @4xl/workspace:grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <SkeletonCard key={i} className="h-[164px]" />
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            <KPICard
-              label="Monitored Assets"
-              value={totalEquip}
-              icon={Activity}
-              accent="blue"
-              subtext="Active telemetry"
+          <div className="grid grid-cols-1 @md/workspace:grid-cols-2 @4xl/workspace:grid-cols-4 gap-4">
+            <MetricCard
+              label="Total equipment"
+              value={hasData ? String(summary.total) : '—'}
+              summary="All equipment types"
+              context={secondaryContext}
             />
-            <KPICard
-              label="Healthy"
-              value={healthyCount}
-              icon={CheckCircle2}
-              accent="emerald"
-              subtext={
-                totalEquip > 0
-                  ? `${Math.round((healthyCount / totalEquip) * 100)}% of fleet`
-                  : undefined
-              }
+            <MetricCard
+              label="Healthy equipment"
+              value={hasData ? String(summary.healthy) : '—'}
+              summary="Normal condition"
+              context={formatShareContext(summary.healthy)}
             />
-            <KPICard
-              label="Warning"
-              value={warningCount}
-              icon={AlertTriangle}
-              accent="amber"
-              subtext="Inspection advised"
+            <MetricCard
+              label="Warning equipment"
+              value={hasData ? String(summary.warning) : '—'}
+              summary="Inspection advised"
+              context={formatShareContext(summary.warning)}
             />
-            <KPICard
-              label="Critical"
-              value={criticalCount}
-              icon={XCircle}
-              accent="red"
-              subtext="Immediate attention"
-            />
-            <KPICard
-              label="Fleet Health"
-              value={equipmentWithHealth.length > 0 ? `${avgHealth}%` : 'N/A'}
-              icon={TrendingUp}
-              accent={avgHealth >= 80 ? 'emerald' : avgHealth >= 60 ? 'amber' : 'red'}
-              subtext="Mean ensemble score"
+            <MetricCard
+              label="Critical equipment"
+              value={hasData ? String(summary.critical) : '—'}
+              summary="Requires attention"
+              context={formatShareContext(summary.critical)}
             />
           </div>
         )}
       </section>
 
-      {/* Equipment Categories */}
-      <section aria-label="Equipment health by category">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-xs font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">
-            Asset Categories
-          </h3>
-          {categoryFilter && (
-            <button
-              onClick={() => setCategoryFilter(null)}
-              className="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors cursor-pointer"
-              aria-label="Clear category filter"
-            >
-              Show all categories
-            </button>
-          )}
-        </div>
-
-        {metricsLoading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <SkeletonCard key={i} />
-            ))}
+      {/* Row 2: Analytical Chart — Current Fleet Condition Distribution */}
+      <section aria-label="Current fleet condition distribution">
+        <Card className="p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="text-[16px] font-semibold leading-6 text-[var(--text-primary)]">
+                Current fleet condition distribution
+              </h2>
+              <p className="text-[13px] leading-5 text-[var(--text-secondary)]">
+                Authoritative snapshot across returned equipment · Historical condition trends unavailable from backend API
+              </p>
+            </div>
+            {hasData && summary.total > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowDataTable((v) => !v)}
+                aria-expanded={showDataTable}
+              >
+                {showDataTable ? 'Hide counts' : 'View counts'}
+              </Button>
+            )}
           </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {typeMetrics.map((metric) => {
-              const isSelected = categoryFilter === metric.type;
-              return (
-                <button
-                  key={metric.type}
-                  onClick={() => setCategoryFilter(isSelected ? null : metric.type)}
-                  className={clsx(
-                    'text-left rounded-lg p-4 transition-colors cursor-pointer border',
-                    isSelected
-                      ? 'bg-blue-50 border-blue-400 dark:bg-blue-500/10 dark:border-blue-500/50'
-                      : 'bg-white border-slate-200 hover:border-slate-300 dark:bg-[#11141a] dark:border-zinc-800 dark:hover:border-zinc-700'
-                  )}
-                  aria-pressed={isSelected}
-                  aria-label={`Filter by ${metric.displayName} — average health ${metric.avgHealth}%`}
-                >
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                      {metric.displayName}
-                    </span>
-                    <span className="text-xs font-mono text-slate-500 dark:text-zinc-400">
-                      {metric.count} {metric.count === 1 ? 'unit' : 'units'}
-                    </span>
-                  </div>
 
-                  <div className="flex items-baseline justify-between mb-2.5">
-                    <span className="text-2xl font-semibold text-slate-900 dark:text-zinc-100 font-mono tabular-nums">
-                      {metric.avgHealth}%
-                    </span>
-                    {metric.criticalCount > 0 ? (
-                      <span className="text-xs font-medium text-red-700 dark:text-red-400">
-                        {metric.criticalCount} critical
-                      </span>
-                    ) : metric.warningCount > 0 ? (
-                      <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                        {metric.warningCount} warning
-                      </span>
-                    ) : (
-                      <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                        Nominal
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="w-full bg-slate-200 dark:bg-zinc-800 rounded-full h-1.5 overflow-hidden">
-                    <div
-                      className={clsx(
-                        'h-full rounded-full transition-all duration-300',
-                        metric.avgHealth >= 80
-                          ? 'bg-emerald-500'
-                          : metric.avgHealth >= 60
-                          ? 'bg-amber-500'
-                          : 'bg-red-500'
-                      )}
-                      style={{ width: `${metric.avgHealth}%` }}
+          {isLoading && !hasData ? (
+            <div className="h-[188px] w-full rounded-[8px] bg-[var(--bg-hover)] animate-pulse" />
+          ) : error && !hasData ? (
+            <ErrorState error={error} onRetry={() => refetch()} />
+          ) : summary.total === 0 ? (
+            <EmptyState
+              icon={ServerOff}
+              title="No equipment registered"
+              description="The backend returned an empty equipment fleet."
+              className="border-0 py-8"
+            />
+          ) : (
+            <>
+              <div className="h-[188px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={distributionData}
+                    margin={{ top: 8, right: 12, left: -16, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
+                    <XAxis
+                      dataKey="label"
+                      stroke={palette.tick}
+                      fontSize={12}
+                      tickLine={false}
+                      axisLine={{ stroke: palette.axis }}
                     />
+                    <YAxis
+                      allowDecimals={false}
+                      stroke={palette.tick}
+                      fontSize={11}
+                      tickLine={false}
+                      axisLine={{ stroke: palette.axis }}
+                    />
+                    <Tooltip
+                      cursor={{ fill: 'var(--bg-hover)', opacity: 0.45 }}
+                      content={({ active, payload }) => {
+                        if (!active || !payload || !payload.length) return null;
+                        const pt = payload[0].payload as {
+                          label: string;
+                          count: number;
+                          pct: number;
+                        };
+                        return (
+                          <div
+                            className="rounded-[8px] border px-3 py-2 text-[12px] shadow-md"
+                            style={{
+                              backgroundColor: palette.tooltipBg,
+                              borderColor: palette.tooltipBorder,
+                              color: palette.tooltipText,
+                            }}
+                          >
+                            <p className="font-medium">{pt.label} equipment</p>
+                            <p className="font-mono tabular-nums mt-0.5">
+                              {pt.count} {pt.count === 1 ? 'asset' : 'assets'} ({pt.pct}%)
+                            </p>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={56} isAnimationActive={false}>
+                      {distributionData.map((entry) => (
+                        <Cell key={entry.key} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-[12px] text-[var(--text-secondary)]">
+                {distributionData.map((entry) => (
+                  <div key={entry.key} className="inline-flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-2.5 rounded-[2px] shrink-0"
+                      style={{ backgroundColor: entry.color }}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {entry.label}:{' '}
+                      <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                        {entry.count}
+                      </span>
+                    </span>
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
+                ))}
+              </div>
+
+              {showDataTable && (
+                <TableContainer>
+                  <Table aria-label="Fleet condition breakdown">
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead>Condition</TableHead>
+                        <TableHead className="text-right">Count</TableHead>
+                        <TableHead className="text-right">Share of fleet</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {distributionData.map((entry) => (
+                        <TableRow key={entry.key}>
+                          <TableCell className="font-medium">{entry.label}</TableCell>
+                          <TableCell className="text-right font-mono tabular-nums">
+                            {entry.count}
+                          </TableCell>
+                          <TableCell className="text-right font-mono tabular-nums text-[var(--text-secondary)]">
+                            {entry.pct}%
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              )}
+            </>
+          )}
+        </Card>
       </section>
 
-      {/* Monitored Assets */}
-      <section aria-label="Equipment list">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-xs font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">
-            {categoryFilter
-              ? `${typeMetrics.find((m) => m.type === categoryFilter)?.displayName} (${filteredEquipment.length})`
-              : `Monitored Equipment (${equipment.length})`}
-          </h3>
+      {/* Row 3: Table Controls & Unified Equipment Table */}
+      <section aria-label="Equipment overview table" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Tabs
+            value={activeTab}
+            onValueChange={(value) => setActiveTab(value as OverviewTab)}
+          >
+            <TabsList aria-label="Equipment view filter">
+              <TabsTrigger value="overview">Equipment overview</TabsTrigger>
+              <TabsTrigger value="attention">
+                Requires attention{hasData ? ` (${summary.attentionCount})` : ''}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+
           <Link
             to="/equipment"
-            className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
-            aria-label="View full equipment inventory"
+            className="inline-flex h-9 items-center justify-center rounded-[8px] border border-[var(--border-input)] bg-[var(--btn-secondary-bg)] px-3 text-[14px] font-medium text-[var(--btn-secondary-fg)] hover:bg-[var(--btn-secondary-hover)] transition-colors"
           >
-            <span>View fleet table</span>
-            <ArrowRight size={13} />
+            View equipment
           </Link>
         </div>
 
-        {eqLoading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <SkeletonCard key={i} className="h-36" />
-            ))}
-          </div>
-        ) : eqError ? (
-          <ErrorState error={eqError} onRetry={refetch} />
+        {isLoading && !hasData ? (
+          <SkeletonCard className="h-60" />
+        ) : error && !hasData ? (
+          <ErrorState error={error} onRetry={() => refetch()} />
+        ) : summary.total === 0 ? (
+          <EmptyState
+            icon={ServerOff}
+            title="No equipment registered"
+            description="No equipment records were returned by the backend API."
+          />
+        ) : displayedRows.length === 0 ? (
+          <EmptyState
+            title="No equipment requires attention"
+            description="No assets are currently in critical, warning, or unknown condition."
+            action={
+              <Button variant="secondary" size="sm" onClick={() => setActiveTab('overview')}>
+                Show all equipment
+              </Button>
+            }
+          />
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {filteredEquipment.map((eq) => {
-              const config = equipmentConfig[eq.type];
-              const Icon = config?.icon ?? Cpu;
+          <TableContainer>
+            <Table aria-label="Fleet equipment summary">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Equipment</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Location</TableHead>
+                  <TableHead>Health score</TableHead>
+                  <TableHead>Condition</TableHead>
+                  <TableHead>Operating hours</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {displayedRows.map((eq) => {
+                  const cond = normalizeEquipmentCondition(eq.status);
+                  return (
+                    <TableRow key={eq.id}>
+                      <TableCell>
+                        <Link
+                          to={`/equipment/${encodeURIComponent(eq.id)}`}
+                          className="inline-flex items-baseline gap-2 font-medium text-[var(--text-primary)] hover:underline"
+                        >
+                          <span className="font-mono">{eq.id}</span>
+                          {eq.name && (
+                            <span className="text-[13px] font-normal text-[var(--text-secondary)]">
+                              {eq.name}
+                            </span>
+                          )}
+                        </Link>
+                      </TableCell>
+                      <TableCell>{formatEquipmentTypeLabel(eq.type)}</TableCell>
+                      <TableCell className="text-[var(--text-secondary-strong)]">
+                        {eq.location || '—'}
+                      </TableCell>
+                      <TableCell className="font-mono tabular-nums">
+                        {formatEquipmentHealthScore(eq)}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge status={cond} size="sm" />
+                      </TableCell>
+                      <TableCell className="font-mono tabular-nums text-[var(--text-secondary)]">
+                        {typeof eq.operatingHours === 'number' && Number.isFinite(eq.operatingHours)
+                          ? `${eq.operatingHours.toLocaleString()} hrs`
+                          : '—'}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
 
-              return (
-                <Link
-                  key={eq.id}
-                  to={`/equipment/${eq.id}`}
-                  className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 rounded-lg p-4 transition-colors group block"
-                  aria-label={`${eq.name} — ${eq.status}, health ${eq.healthScore}%`}
-                >
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-md bg-slate-100 dark:bg-[#161a22] border border-slate-200 dark:border-zinc-800 flex items-center justify-center text-slate-500 dark:text-zinc-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors flex-shrink-0">
-                        <Icon size={17} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 dark:text-zinc-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
-                          {eq.name}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-zinc-500 font-mono">{eq.id}</p>
-                      </div>
-                    </div>
-                    <StatusBadge status={eq.status} size="sm" />
-                  </div>
-
-                  <div className="flex items-end justify-between pt-3 border-t border-slate-100 dark:border-zinc-800/80">
-                    <div>
-                      <span className="text-[11px] text-slate-500 dark:text-zinc-500 block">
-                        Health Score
-                      </span>
-                      <span
-                        className={clsx(
-                          'text-lg font-semibold font-mono tabular-nums',
-                          eq.healthScore >= 80
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : eq.healthScore >= 60
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-red-700 dark:text-red-400'
-                        )}
-                      >
-                        {eq.healthScore.toFixed(1)}%
-                      </span>
-                    </div>
-
-                    <div className="text-right min-w-0">
-                      <p className="text-xs text-slate-700 dark:text-zinc-300 truncate">
-                        {eq.location}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-zinc-500 font-mono">
-                        {eq.operatingHours.toLocaleString()} hrs
-                      </p>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
+        {hasData && summary.total > 0 && (
+          <p className="text-[13px] text-[var(--text-secondary)]">
+            Showing {displayedRows.length} of {summary.total} assets ·{' '}
+            {error
+              ? 'Last known cached snapshot (background refresh failed)'
+              : 'Snapshot from backend API (last reading timestamps unavailable on list endpoint)'}
+          </p>
         )}
       </section>
-    </div>
-  );
-}
-
-interface KPICardProps {
-  label: string;
-  value: number | string;
-  icon: React.ElementType;
-  accent: 'blue' | 'emerald' | 'amber' | 'red';
-  subtext?: string;
-}
-
-function KPICard({ label, value, icon: Icon, accent, subtext }: KPICardProps) {
-  const accentStyles = {
-    blue:    { value: 'text-slate-900 dark:text-zinc-100',       icon: 'text-blue-600 dark:text-blue-400' },
-    emerald: { value: 'text-emerald-700 dark:text-emerald-400',  icon: 'text-emerald-600 dark:text-emerald-400' },
-    amber:   { value: 'text-amber-700 dark:text-amber-400',      icon: 'text-amber-600 dark:text-amber-400' },
-    red:     { value: 'text-red-700 dark:text-red-400',          icon: 'text-red-600 dark:text-red-400' },
-  }[accent];
-
-  return (
-    <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-4">
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">{label}</span>
-        <Icon size={15} className={accentStyles.icon} aria-hidden="true" />
-      </div>
-      <p className={clsx('text-2xl font-semibold font-mono tabular-nums', accentStyles.value)}>
-        {value}
-      </p>
-      {subtext && (
-        <p className="text-[11px] text-slate-500 dark:text-zinc-500 mt-1 truncate">{subtext}</p>
-      )}
     </div>
   );
 }

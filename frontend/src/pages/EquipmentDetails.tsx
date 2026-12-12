@@ -1,400 +1,764 @@
-import React, { useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Mail } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  Cpu,
+  FlaskConical,
+  Mail,
+} from 'lucide-react';
 import { fetchEquipmentById } from '../services/equipmentApi';
-import { fetchCurrentReadings } from '../services/sensorApi';
+import { fetchCurrentReadings, fetchWindowReadings } from '../services/sensorApi';
 import { fetchPredictions } from '../services/predictionApi';
 import { fetchAlerts, acknowledgeAlert, resolveAlert } from '../services/alertApi';
 import { fetchRecommendations, fetchMaintenanceHistory } from '../services/maintenanceApi';
-import { EquipmentHeader } from '../components/shared/EquipmentHeader';
-import { HealthScoreCard } from '../components/shared/HealthScoreCard';
-import { SensorCard } from '../components/shared/SensorCard';
-import { SensorChart } from '../components/shared/SensorChart';
-import { PredictionPanel } from '../components/shared/PredictionPanel';
-import { RULCard } from '../components/shared/RULCard';
-import { AlertPanel } from '../components/shared/AlertPanel';
-import { MaintenancePanel } from '../components/shared/MaintenancePanel';
-import { MLModelPlayground } from '../components/shared/MLModelPlayground';
-import { RealTimeHealthMonitor } from '../components/shared/RealTimeHealthMonitor';
-import { LoadingSpinner, SkeletonCard, SkeletonSensorGrid, ErrorState } from '../components/shared/Feedback';
+import { getEquipmentConfigOrNull } from '../config/equipmentConfig';
+import type { SensorParameter, SensorReading } from '../types';
+import {
+  formatEquipmentHealthScore,
+  formatEquipmentTypeLabel,
+  getNumericHealthScore,
+  normalizeEquipmentCondition,
+} from '../utils/equipment';
+import { TIME_WINDOW_OPTIONS, type TimeWindow } from '../utils/chartData';
+import { sanitizeErrorMessage } from '../utils/errorSanitizer';
 import { useWorkOrderStore } from '../store/workOrderStore';
-import equipmentConfig from '../config/equipmentConfig';
-import { clsx } from 'clsx';
+import { StatusBadge } from '../components/shared/StatusBadge';
+import { AlertPanel } from '../components/shared/AlertPanel';
+import { PredictionPanel } from '../components/shared/PredictionPanel';
+import { MaintenancePanel } from '../components/shared/MaintenancePanel';
+import { SensorTrendChart } from '../components/charts/SensorTrendChart';
+import {
+  EmptyState,
+  ErrorState,
+  SkeletonCard,
+  SkeletonSensorGrid,
+  StaleDataBanner,
+} from '../components/shared/Feedback';
+import { Card, MetricCard } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/Select';
+
+function formatDynamicParameterLabel(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function discoverDynamicParameters(
+  latest: SensorReading | null | undefined,
+  historical: SensorReading[] | undefined,
+): SensorParameter[] {
+  const keys = new Set<string>();
+  if (latest?.values && typeof latest.values === 'object') {
+    for (const k of Object.keys(latest.values)) keys.add(k);
+  }
+  if (Array.isArray(historical)) {
+    for (const row of historical) {
+      if (row?.values && typeof row.values === 'object') {
+        for (const k of Object.keys(row.values)) keys.add(k);
+      }
+    }
+  }
+  return Array.from(keys).map((key) => ({
+    key,
+    label: formatDynamicParameterLabel(key),
+    unit: '',
+    category: 'process',
+    decimalPlaces: 2,
+  }));
+}
 
 export function EquipmentDetails(): React.ReactElement {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [timeWindow, setTimeWindow] = useState<TimeWindow>('1H');
+  const [pendingAlertId, setPendingAlertId] = useState<string | null>(null);
+  const [alertErrorState, setAlertErrorState] = useState<{
+    equipmentId: string | undefined;
+    message: string;
+  } | null>(null);
+  const diagnosticsRef = useRef<HTMLElement | null>(null);
+
   const { workOrders, updateStatus, initialize } = useWorkOrderStore();
 
   useEffect(() => {
     initialize();
   }, [initialize]);
 
-  const { data: equipment, isLoading: eqLoading, error: eqError } = useQuery({
+  const alertActionError =
+    alertErrorState && alertErrorState.equipmentId === id ? alertErrorState.message : null;
+
+  const {
+    data: equipment,
+    isLoading: eqLoading,
+    error: eqError,
+    dataUpdatedAt: eqUpdatedAt,
+    refetch: refetchEquipment,
+  } = useQuery({
     queryKey: ['equipment', id],
-    queryFn: () => fetchEquipmentById(id!),
+    queryFn: ({ signal }) => fetchEquipmentById(id!, signal),
     enabled: !!id,
   });
 
-  const { data: readings, isLoading: readingsLoading } = useQuery({
+  const equipmentExists = Boolean(equipment);
+
+  const {
+    data: latestReadingRaw,
+    error: latestError,
+    dataUpdatedAt: latestUpdatedAt,
+    refetch: refetchLatest,
+  } = useQuery({
     queryKey: ['currentReadings', id],
-    queryFn: () => fetchCurrentReadings(id!),
-    enabled: !!id,
+    queryFn: ({ signal }) => fetchCurrentReadings(id!, signal),
+    enabled: !!id && equipmentExists,
     refetchInterval: 2500,
   });
 
-  const { data: prediction, isLoading: predLoading } = useQuery({
+  // Identity guard ensures machine A's telemetry never renders under machine B
+  const latestReading =
+    latestReadingRaw && (!latestReadingRaw.equipmentId || latestReadingRaw.equipmentId === id)
+      ? latestReadingRaw
+      : null;
+
+  // Single shared window query reused by all sensor charts (eliminates per-chart duplicate requests)
+  // Scope placeholder retention strictly to the same equipment ID so switching machines clears prior data.
+  const {
+    data: windowReadingsRaw,
+    isLoading: historyLoading,
+    isPlaceholderData: isWindowPlaceholderData,
+    error: historyError,
+    dataUpdatedAt: historyUpdatedAt,
+    refetch: refetchHistory,
+  } = useQuery({
+    queryKey: ['sensorWindowReadings', id, timeWindow],
+    queryFn: ({ signal }) => fetchWindowReadings(id!, timeWindow, signal),
+    enabled: !!id && equipmentExists,
+    refetchInterval: 2500,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey?.[1] === id ? previousData : undefined,
+  });
+
+  const windowReadings = useMemo(
+    () =>
+      windowReadingsRaw?.filter((r) => !r?.equipmentId || r.equipmentId === id),
+    [windowReadingsRaw, id],
+  );
+
+  const {
+    data: predictionRaw,
+    isLoading: predLoading,
+    error: predError,
+    dataUpdatedAt: predUpdatedAt,
+    refetch: refetchPredictions,
+  } = useQuery({
     queryKey: ['predictions', id],
-    queryFn: () => fetchPredictions(id!),
-    enabled: !!id,
+    queryFn: ({ signal }) => fetchPredictions(id!, signal),
+    enabled: !!id && equipmentExists,
     refetchInterval: 2500,
   });
 
-  const { data: allAlerts = [] } = useQuery({
+  const prediction =
+    predictionRaw && (!predictionRaw.equipmentId || predictionRaw.equipmentId === id)
+      ? predictionRaw
+      : undefined;
+
+  const {
+    data: allAlertsRaw,
+    isLoading: alertsLoading,
+    error: alertsError,
+    dataUpdatedAt: alertsUpdatedAt,
+    refetch: refetchAlerts,
+  } = useQuery({
     queryKey: ['alerts'],
     queryFn: () => fetchAlerts(),
+    enabled: equipmentExists,
     refetchInterval: 15000,
   });
 
-  const { data: recommendations = [] } = useQuery({
+  const {
+    data: recommendationsRaw,
+    isLoading: recsLoading,
+    error: recsError,
+    dataUpdatedAt: recsUpdatedAt,
+    refetch: refetchRecs,
+  } = useQuery({
     queryKey: ['recommendations', id],
     queryFn: () => fetchRecommendations(id),
-    enabled: !!id,
+    enabled: !!id && equipmentExists,
   });
 
-  const { data: history = [] } = useQuery({
+  const {
+    data: maintenanceHistoryRaw,
+    isLoading: maintHistLoading,
+    error: maintHistError,
+    dataUpdatedAt: maintHistUpdatedAt,
+    refetch: refetchMaintHistory,
+  } = useQuery({
     queryKey: ['maintenanceHistory', id],
     queryFn: () => fetchMaintenanceHistory(id),
-    enabled: !!id,
+    enabled: !!id && equipmentExists,
   });
+
+  const hasAlertsData = Array.isArray(allAlertsRaw);
+  const allAlerts = useMemo(() => (hasAlertsData ? allAlertsRaw : []), [hasAlertsData, allAlertsRaw]);
+  const hasRecsData = Array.isArray(recommendationsRaw);
+  const recommendations = useMemo(
+    () => (hasRecsData ? recommendationsRaw : []),
+    [hasRecsData, recommendationsRaw],
+  );
+  const hasMaintHistData = Array.isArray(maintenanceHistoryRaw);
+  const history = useMemo(
+    () => (hasMaintHistData ? maintenanceHistoryRaw : []),
+    [hasMaintHistData, maintenanceHistoryRaw],
+  );
 
   const ackMutation = useMutation({
     mutationFn: (alertId: string) => acknowledgeAlert(alertId, 'Current User'),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['alerts'] }),
+    onMutate: (alertId) => {
+      setAlertErrorState(null);
+      setPendingAlertId(alertId);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['alerts'] });
+    },
+    onError: (err) => {
+      setAlertErrorState({
+        equipmentId: id,
+        message: sanitizeErrorMessage(err, 'Failed to acknowledge alert.'),
+      });
+    },
+    onSettled: () => setPendingAlertId(null),
   });
 
   const resolveMutation = useMutation({
     mutationFn: (alertId: string) => resolveAlert(alertId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['alerts'] }),
+    onMutate: (alertId) => {
+      setAlertErrorState(null);
+      setPendingAlertId(alertId);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['alerts'] });
+    },
+    onError: (err) => {
+      setAlertErrorState({
+        equipmentId: id,
+        message: sanitizeErrorMessage(err, 'Failed to resolve alert.'),
+      });
+    },
+    onSettled: () => setPendingAlertId(null),
   });
 
+  const config = useMemo(
+    () => (equipment ? getEquipmentConfigOrNull(equipment.type) : null),
+    [equipment],
+  );
+
+  const parameters = useMemo<SensorParameter[]>(() => {
+    if (config) return config.parameters;
+    return discoverDynamicParameters(latestReading, windowReadings);
+  }, [config, latestReading, windowReadings]);
+
+  const activeAlerts = useMemo(
+    () =>
+      allAlerts.filter((a) => a.equipmentId === id && a.status === 'active').sort((a, b) => {
+        const order = { critical: 0, warning: 1, info: 2 };
+        return (order[a.severity] ?? 3) - (order[b.severity] ?? 3);
+      }),
+    [allAlerts, id],
+  );
+
+  const equipmentWorkOrders = useMemo(
+    () => workOrders.filter((wo) => wo.equipmentId === id && wo.status !== 'completed'),
+    [workOrders, id],
+  );
+
+  // Loading skeleton state on initial fetch
   if (eqLoading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <LoadingSpinner size={28} />
+      <div className="space-y-6">
+        <SkeletonCard className="h-16" />
+        <div className="grid grid-cols-1 @md/workspace:grid-cols-2 @4xl/workspace:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <SkeletonCard key={i} className="h-[164px]" />
+          ))}
+        </div>
+        <SkeletonSensorGrid count={4} />
       </div>
     );
   }
 
-  if (eqError || !equipment) {
+  // Distinct API failure vs confirmed 404 Not Found state
+  if (eqError && !equipment) {
     return (
-      <div>
-        <button
-          onClick={() => navigate(-1)}
-          className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-200 mb-4 cursor-pointer"
+      <div className="space-y-4">
+        <Link
+          to="/equipment"
+          className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
         >
-          <ArrowLeft size={14} /> Back
-        </button>
-        <ErrorState
-          error={eqError ?? new Error('Equipment not found')}
-          onRetry={() => queryClient.invalidateQueries({ queryKey: ['equipment', id] })}
+          <ArrowLeft size={14} aria-hidden="true" />
+          <span>Back to equipment inventory</span>
+        </Link>
+        <ErrorState error={eqError} onRetry={() => refetchEquipment()} />
+      </div>
+    );
+  }
+
+  if (!equipment) {
+    return (
+      <div className="space-y-4">
+        <Link
+          to="/equipment"
+          className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+        >
+          <ArrowLeft size={14} aria-hidden="true" />
+          <span>Back to equipment inventory</span>
+        </Link>
+        <EmptyState
+          icon={AlertCircle}
+          title="Equipment not found"
+          description={`No equipment record with ID "${id ?? ''}" was returned by the backend API.`}
+          action={
+            <Link
+              to="/equipment"
+              className="inline-flex h-9 items-center justify-center rounded-[8px] border border-[var(--border-input)] bg-[var(--btn-secondary-bg)] px-3 text-[13px] font-medium text-[var(--btn-secondary-fg)] hover:bg-[var(--btn-secondary-hover)]"
+            >
+              Return to equipment list
+            </Link>
+          }
         />
       </div>
     );
   }
 
-  const config = equipmentConfig[equipment.type];
-  const activeAlerts = allAlerts.filter((a) => a.equipmentId === id && a.status === 'active');
-  const equipmentWorkOrders = workOrders.filter(
-    (wo) => wo.equipmentId === id && wo.status !== 'completed'
-  );
-  const parameters = config.parameters;
+  const condition = normalizeEquipmentCondition(equipment.status);
+  const typeLabel = config?.displayName ?? formatEquipmentTypeLabel(equipment.type);
+
+  const equipmentHealth = getNumericHealthScore(equipment);
+  const predictionHealth =
+    condition !== 'offline' &&
+    typeof prediction?.healthScore === 'number' &&
+    Number.isFinite(prediction.healthScore)
+      ? prediction.healthScore
+      : null;
+  const displayedHealthNumeric = predictionHealth ?? equipmentHealth;
+  const displayedHealthText =
+    displayedHealthNumeric !== null
+      ? `${Math.round(displayedHealthNumeric)}%`
+      : formatEquipmentHealthScore(equipment);
+
+  const isModelActive = Boolean(prediction?.isRealModel) && prediction?.available !== false;
+  const healthSummaryText = predError && !prediction
+    ? 'Stored asset score'
+    : !prediction
+    ? 'Stored asset score'
+    : isModelActive
+    ? 'Ensemble estimate'
+    : 'Stored fallback value';
+  const healthContextText = predError && !prediction
+    ? 'Prediction refresh unavailable'
+    : !prediction
+    ? 'Waiting for prediction output'
+    : isModelActive
+    ? 'Not live telemetry'
+    : 'Model unavailable · not live ML';
+
+  // Background refresh failure detection: pair the specific failing query with its own cache timestamp
+  const staleTelemetryFailure = latestError
+    ? { error: latestError, updatedAt: latestUpdatedAt, subject: 'latest sensor snapshot' }
+    : historyError
+    ? { error: historyError, updatedAt: historyUpdatedAt, subject: 'sensor history' }
+    : predError
+    ? { error: predError, updatedAt: predUpdatedAt, subject: 'prediction output' }
+    : eqError
+    ? { error: eqError, updatedAt: eqUpdatedAt, subject: 'equipment metadata' }
+    : null;
+
+  const leadAlert = activeAlerts[0] ?? null;
+  const syncGroupId = `sensor-${id}-${timeWindow}`;
+
+  const handleJumpToDiagnostics = () => {
+    diagnosticsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb */}
-      <div className="flex items-center justify-between">
-        <button
-          onClick={() => navigate(-1)}
-          className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors cursor-pointer"
-          aria-label="Go back"
+      {/* Subtle return breadcrumb */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link
+          to="/equipment"
+          className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
         >
           <ArrowLeft size={14} aria-hidden="true" />
-          <span>Equipment Fleet</span>
-          <span className="text-slate-300 dark:text-zinc-700">/</span>
-          <span className="text-slate-800 dark:text-zinc-200 font-medium">{equipment.name}</span>
-          <span className="font-mono text-slate-400 dark:text-zinc-500">({equipment.id})</span>
-        </button>
-      </div>
+          <span>Equipment inventory</span>
+        </Link>
 
-      {/* Equipment Header */}
-      <EquipmentHeader equipment={equipment} />
-
-      {/* Live Health & Anomaly Stream */}
-      <RealTimeHealthMonitor
-        equipment={equipment}
-        prediction={prediction ?? null}
-        isLoading={predLoading}
-      />
-
-      {/* Health Score, RUL & Asset Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 flex flex-col items-center justify-center text-center">
-          <p className="text-xs font-medium text-slate-500 dark:text-zinc-400 mb-3">Health Index</p>
-          <HealthScoreCard score={prediction?.healthScore ?? equipment.healthScore} size="lg" />
-          <div className="mt-4 pt-3 border-t border-slate-200 dark:border-zinc-800 w-full flex items-center justify-between text-xs">
-            <span className="text-slate-500 dark:text-zinc-500">Status</span>
-            <span
-              className={clsx(
-                'font-medium',
-                (prediction?.healthScore ?? equipment.healthScore) >= 80
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : (prediction?.healthScore ?? equipment.healthScore) >= 60
-                  ? 'text-amber-700 dark:text-amber-400'
-                  : 'text-red-700 dark:text-red-400'
-              )}
-            >
-              {prediction?.healthStatus ??
-                ((prediction?.healthScore ?? equipment.healthScore) >= 80
-                  ? 'Healthy'
-                  : (prediction?.healthScore ?? equipment.healthScore) >= 60
-                  ? 'Warning'
-                  : 'Critical')}
+        <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
+          {typeof equipment.operatingHours === 'number' && Number.isFinite(equipment.operatingHours) && (
+            <span className="font-mono tabular-nums">
+              Operating hours: {equipment.operatingHours.toLocaleString()} hrs
             </span>
-          </div>
-        </div>
-
-        {predLoading ? (
-          <SkeletonCard />
-        ) : prediction ? (
-          <RULCard rul={prediction.rul} isRealModel={prediction.isRealModel} />
-        ) : (
-          <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 flex items-center justify-center text-slate-400 dark:text-zinc-500 text-xs">
-            RUL estimate unavailable
-          </div>
-        )}
-
-        <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 flex flex-col justify-between">
-          <p className="text-xs font-semibold text-slate-700 dark:text-zinc-300 pb-2.5 border-b border-slate-200 dark:border-zinc-800">
-            Asset Summary
-          </p>
-          <div className="space-y-1.5 mt-2">
-            <QuickStat label="Active Alerts" value={activeAlerts.length} danger={activeAlerts.length > 0} />
-            <QuickStat label="Open Work Orders" value={equipmentWorkOrders.length} />
-            <QuickStat
-              label="Operating Runtime"
-              value={`${equipment.operatingHours.toLocaleString()} hrs`}
-            />
-            <QuickStat label="Last Service" value={equipment.lastMaintenanceDate} />
-            <QuickStat label="Next Service" value={equipment.nextMaintenanceDate} />
-          </div>
+          )}
+          {equipment.nextMaintenanceDate && (
+            <span className="font-mono">Next service: {equipment.nextMaintenanceDate}</span>
+          )}
         </div>
       </div>
 
-      {/* Active Alerts */}
-      <section aria-label="Active alerts">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-              Active Alerts
-            </h2>
-            {activeAlerts.length > 0 && (
-              <span className="px-1.5 py-0.5 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 text-[11px] font-mono rounded border border-red-200 dark:border-red-500/25">
-                {activeAlerts.length}
-              </span>
-            )}
-          </div>
-          <Link
-            to={`/alert-settings?equipmentId=${encodeURIComponent(equipment.id)}`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-white dark:bg-[#111317] text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-900 transition-colors"
-          >
-            <Mail className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            Configure Email Alerts
-          </Link>
-        </div>
-        <AlertPanel
-          alerts={activeAlerts}
-          equipmentId={id}
-          onAcknowledge={(alertId) => ackMutation.mutate(alertId)}
-          onResolve={(alertId) => resolveMutation.mutate(alertId)}
+      {/* Stale cached data disclosure if background polling failed after prior success */}
+      {staleTelemetryFailure && (
+        <StaleDataBanner
+          dataUpdatedAt={staleTelemetryFailure.updatedAt}
+          error={staleTelemetryFailure.error}
+          onRetry={() => {
+            refetchEquipment();
+            refetchLatest();
+            refetchHistory();
+            refetchPredictions();
+          }}
+          subject={staleTelemetryFailure.subject}
         />
+      )}
+
+      {/* Title Row (V4.1 Figma hierarchy: ID + Condition Badge + Type · Location · Simulation) */}
+      <header className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-[24px] font-semibold leading-8 tracking-tight text-[var(--text-primary)] font-mono">
+            {equipment.id}
+          </h2>
+          <StatusBadge status={condition} size="sm" />
+          <p className="text-[14px] text-[var(--text-secondary)]">
+            {[typeLabel, equipment.location, 'Simulation'].filter(Boolean).join(' · ')}
+          </p>
+        </div>
+
+        {(equipment.name || equipment.model || equipment.manufacturer || equipment.serialNumber) && (
+          <p className="text-[13px] text-[var(--text-secondary)]">
+            {[
+              equipment.name,
+              [equipment.model, equipment.manufacturer].filter(Boolean).join(' · '),
+              equipment.serialNumber ? `S/N ${equipment.serialNumber}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        )}
+      </header>
+
+      {/* Unsupported equipment type notice (non-blocking) */}
+      {!config && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-[8px] border border-[var(--status-warning-border)] bg-[var(--status-warning-surface)] px-3.5 py-2.5 text-[13px] text-[var(--status-warning-text)]"
+        >
+          <Cpu size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <div>
+            <span className="font-medium">
+              Unsupported equipment configuration ({equipment.type || 'unknown'}):
+            </span>{' '}
+            No validated sensor profile or threshold table is defined for this equipment type.
+            Available metadata, dynamically discovered sensor keys, and active alerts remain shown
+            without synthetic operating ranges.
+          </div>
+        </div>
+      )}
+
+      {/* Four V4.1 Summary Metric Cards */}
+      <section aria-label="Machine summary metrics">
+        <div className="grid grid-cols-1 @md/workspace:grid-cols-2 @4xl/workspace:grid-cols-4 gap-4">
+          <MetricCard
+            label="Health score"
+            value={displayedHealthText}
+            summary={healthSummaryText}
+            context={healthContextText}
+          />
+          <MetricCard
+            label="Failure risk"
+            value="—"
+            summary="Unavailable"
+            context="No verified probability model"
+          />
+          <MetricCard
+            label="Remaining useful life"
+            value="—"
+            summary="Unavailable"
+            context="No validated RUL model"
+          />
+          <MetricCard
+            label="Data source"
+            value="Demo"
+            summary="Simulation"
+            context="Physical link unverified"
+          />
+        </div>
       </section>
 
-      {/* Live Sensor Readings */}
-      <section aria-label="Current sensor readings">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-            Live Sensor Telemetry
-          </h2>
-          <span className="text-xs text-slate-400 dark:text-zinc-500 font-mono">2.5s interval</span>
-        </div>
-        {readingsLoading ? (
-          <SkeletonSensorGrid count={parameters.length} />
-        ) : readings ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            {parameters.map((param) => {
-              const value = readings.values[param.key];
-              if (value === undefined) return null;
-              return (
-                <SensorCard
-                  key={param.key}
-                  parameter={param}
-                  value={value}
-                  equipmentId={id!}
-                  showSparkline
-                />
-              );
-            })}
+      {/* Prominent Active Alert Banner + Preserved Acknowledge / Resolve Controls */}
+      <section aria-label="Active alerts" className="space-y-3">
+        {alertsError && hasAlertsData && (
+          <StaleDataBanner
+            dataUpdatedAt={alertsUpdatedAt}
+            error={alertsError}
+            onRetry={() => refetchAlerts()}
+            subject="active alerts"
+          />
+        )}
+
+        {alertsLoading && !hasAlertsData ? (
+          <SkeletonCard className="h-16" />
+        ) : alertsError && !hasAlertsData ? (
+          <ErrorState error={alertsError} onRetry={() => refetchAlerts()} />
+        ) : leadAlert ? (
+          <div
+            role="alert"
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-[8px] border px-4 py-3 text-[14px] font-medium ${
+              leadAlert.severity === 'critical'
+                ? 'border-[var(--status-critical-border)] bg-[var(--status-critical-surface)] text-[var(--status-critical-text)]'
+                : 'border-[var(--status-warning-border)] bg-[var(--status-warning-surface)] text-[var(--status-warning-text)]'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0">
+                {leadAlert.title} · {leadAlert.message}
+              </span>
+            </div>
+            <Link
+              to={`/alert-settings?equipmentId=${encodeURIComponent(equipment.id)}`}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[6px] border border-[var(--border-input)] bg-[var(--btn-secondary-bg)] px-2.5 text-[12px] font-medium text-[var(--btn-secondary-fg)] hover:bg-[var(--btn-secondary-hover)]"
+            >
+              <Mail size={13} aria-hidden="true" />
+              <span>Email alerts</span>
+            </Link>
           </div>
         ) : (
-          <p className="text-xs text-slate-500 dark:text-zinc-500">No sensor readings available.</p>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13px] text-[var(--text-secondary)]">
+            <span>No active alerts for {equipment.id}</span>
+            <Link
+              to={`/alert-settings?equipmentId=${encodeURIComponent(equipment.id)}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-input)] bg-[var(--btn-secondary-bg)] px-2.5 text-[12px] font-medium text-[var(--btn-secondary-fg)] hover:bg-[var(--btn-secondary-hover)]"
+            >
+              <Mail size={13} aria-hidden="true" />
+              <span>Configure email alerts</span>
+            </Link>
+          </div>
+        )}
+
+        {alertActionError && (
+          <div
+            role="alert"
+            className="rounded-[8px] border border-[var(--status-critical-border)] bg-[var(--status-critical-surface)] px-3.5 py-2 text-[13px] text-[var(--status-critical-text)]"
+          >
+            Alert action failed: {alertActionError}
+          </div>
+        )}
+
+        {activeAlerts.length > 0 && (
+          <AlertPanel
+            alerts={activeAlerts}
+            equipmentId={id}
+            pendingAlertId={pendingAlertId}
+            onAcknowledge={(alertId) => ackMutation.mutate(alertId)}
+            onResolve={(alertId) => resolveMutation.mutate(alertId)}
+          />
         )}
       </section>
 
-      {/* Historical Trends */}
-      <section aria-label="Historical sensor trends">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-            Historical Sensor Trends
-          </h2>
-          <span className="text-xs text-slate-400 dark:text-zinc-500">Primary 4 channels</span>
+      {/* Sensor Trends + Shared Window Selector */}
+      <section aria-label="Sensor trends" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-[18px] font-semibold leading-6 text-[var(--text-primary)]">
+              Sensor trends
+            </h3>
+            <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+              All {parameters.length} configured channels · timestamps parsed in UTC · missing values
+              shown as gaps
+            </p>
+          </div>
+
+          <div className="w-full sm:w-[196px]">
+            <Select
+              value={timeWindow}
+              onValueChange={(value) => setTimeWindow(value as TimeWindow)}
+            >
+              <SelectTrigger id="sensor-window-select" aria-label="Select sensor history time range">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {TIME_WINDOW_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {parameters.slice(0, 4).map((param) => (
-            <SensorChart key={param.key} equipmentId={id!} parameter={param} />
-          ))}
-        </div>
+
+        {historyLoading && !windowReadings ? (
+          <SkeletonSensorGrid count={Math.max(parameters.length, 4)} />
+        ) : parameters.length === 0 ? (
+          <EmptyState
+            icon={Cpu}
+            title="No sensor channels available"
+            description="No configured sensor parameters or historical observations were returned for this equipment."
+          />
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {parameters.map((param) => (
+              <SensorTrendChart
+                key={param.key}
+                equipmentId={equipment.id}
+                parameter={param}
+                window={timeWindow}
+                historicalReadings={windowReadings}
+                latestMergedReading={latestReading}
+                isLoading={historyLoading}
+                isPlaceholderWindow={isWindowPlaceholderData}
+                error={historyError}
+                onRetry={() => refetchHistory()}
+                syncId={syncGroupId}
+              />
+            ))}
+          </div>
+        )}
       </section>
 
-      {/* Fault Diagnostics */}
-      <section aria-label="Anomaly detection and fault diagnosis">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-3">
-          Fault Diagnosis & Attribution
-        </h2>
-        {predLoading ? (
-          <SkeletonCard className="h-64" />
+      {/* Primary Machine Action Controls matching Figma V4.1 */}
+      <div className="flex flex-wrap items-center gap-3 pt-1">
+        <Link
+          to={`/equipment/${encodeURIComponent(equipment.id)}/simulation`}
+          className="inline-flex h-9 items-center justify-center gap-2 rounded-[8px] border border-[var(--border-input)] bg-[var(--btn-secondary-bg)] px-3.5 text-[14px] font-medium text-[var(--btn-secondary-fg)] hover:bg-[var(--btn-secondary-hover)] transition-colors"
+        >
+          <FlaskConical size={15} aria-hidden="true" />
+          <span>Open simulation</span>
+        </Link>
+
+        <Button variant="secondary" onClick={handleJumpToDiagnostics}>
+          <span>Technical diagnostics</span>
+        </Button>
+      </div>
+
+      {/* Technical Model Diagnostics */}
+      <section
+        id="technical-diagnostics"
+        ref={diagnosticsRef}
+        aria-label="Technical model diagnostics"
+        className="space-y-3"
+      >
+        {predLoading && !prediction ? (
+          <SkeletonCard className="h-56" />
         ) : prediction ? (
           <PredictionPanel prediction={prediction} />
         ) : (
-          <p className="text-xs text-slate-500 dark:text-zinc-500">Inference data unavailable.</p>
+          <EmptyState
+            icon={Cpu}
+            title="Technical diagnostics unavailable"
+            description="No model diagnostic payload was returned for this equipment."
+          />
         )}
       </section>
 
-      {/* Interactive ML Simulation */}
-      <section aria-label="Machine Learning Simulation">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-3">
-          Interactive Model Simulator
-        </h2>
-        <MLModelPlayground
-          equipmentType={equipment.type}
-          equipmentName={equipment.name}
-          initialValues={{
-            vibration_rms: readings?.values?.vibration_rms ?? readings?.values?.vibration ?? 1.4,
-            temperature_motor:
-              readings?.values?.temperature_motor ??
-              readings?.values?.temperature ??
-              readings?.values?.spindleTemperature ??
-              48.0,
-            current_phase_avg:
-              readings?.values?.current_phase_avg ??
-              readings?.values?.current ??
-              readings?.values?.motorCurrent ??
-              14.5,
-            pressure_level: readings?.values?.pressure_level ?? readings?.values?.pressure ?? 6.2,
-            rpm:
-              readings?.values?.rpm ??
-              readings?.values?.speed ??
-              readings?.values?.spindleSpeed ??
-              1600,
-            ambient_temp: readings?.values?.ambient_temp ?? 22.0,
-            hours_since_maintenance:
-              readings?.values?.hours_since_maintenance ?? equipment?.operatingHours ?? 100,
-          }}
-        />
-      </section>
+      {/* Maintenance & Work Orders + Service History */}
+      <section aria-label="Maintenance and service history" className="space-y-4">
+        <h3 className="text-[18px] font-semibold leading-6 text-[var(--text-primary)]">
+          Maintenance & work orders
+        </h3>
 
-      {/* Maintenance & History */}
-      <section aria-label="Maintenance">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400 mb-3">
-          Maintenance & Work Orders
-        </h2>
-        <MaintenancePanel
-          recommendations={recommendations}
-          workOrders={equipmentWorkOrders}
-          onUpdateStatus={updateStatus}
-        />
+        {recsError && hasRecsData && (
+          <StaleDataBanner
+            dataUpdatedAt={recsUpdatedAt}
+            error={recsError}
+            onRetry={() => refetchRecs()}
+            subject="maintenance recommendations"
+          />
+        )}
 
-        {history.length > 0 && (
-          <div className="mt-6">
-            <h3 className="text-xs font-medium text-slate-500 dark:text-zinc-400 mb-2.5">
-              Service History
-            </h3>
+        {recsLoading && !hasRecsData ? (
+          <SkeletonCard className="h-28" />
+        ) : recsError && !hasRecsData ? (
+          <ErrorState error={recsError} onRetry={() => refetchRecs()} />
+        ) : (
+          <MaintenancePanel
+            recommendations={recommendations}
+            workOrders={equipmentWorkOrders}
+            onUpdateStatus={updateStatus}
+          />
+        )}
+
+        <div className="space-y-2.5 pt-2">
+          <h4 className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Service history
+          </h4>
+
+          {maintHistError && hasMaintHistData && (
+            <StaleDataBanner
+              dataUpdatedAt={maintHistUpdatedAt}
+              error={maintHistError}
+              onRetry={() => refetchMaintHistory()}
+              subject="service history"
+            />
+          )}
+
+          {maintHistLoading && !hasMaintHistData ? (
+            <SkeletonCard className="h-24" />
+          ) : maintHistError && !hasMaintHistData ? (
+            <ErrorState error={maintHistError} onRetry={() => refetchMaintHistory()} />
+          ) : history.length === 0 ? (
+            <EmptyState
+              icon={Cpu}
+              title="No service history recorded"
+              description={`No historical maintenance records were returned for ${equipment.id}.`}
+            />
+          ) : (
             <div className="space-y-2.5">
               {history.map((record) => (
-                <div
-                  key={record.id}
-                  className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-4"
-                >
+                <Card key={record.id} className="p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2 mb-1.5">
-                    <span className="text-sm font-medium text-slate-900 dark:text-zinc-200">
+                    <span className="text-[14px] font-medium text-[var(--text-primary)]">
                       {record.description}
                     </span>
-                    <span className="text-xs font-mono text-slate-500 dark:text-zinc-400">
+                    <span className="text-[12px] font-mono text-[var(--text-secondary)]">
                       {record.date}
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-3 text-xs text-slate-500 dark:text-zinc-400">
+                  <div className="flex flex-wrap gap-3 text-[12px] text-[var(--text-secondary)]">
                     <span className="capitalize">{record.type}</span>
-                    <span className="text-slate-300 dark:text-zinc-700">·</span>
+                    <span>·</span>
                     <span>{record.performedBy}</span>
-                    <span className="text-slate-300 dark:text-zinc-700">·</span>
+                    <span>·</span>
                     <span className="font-mono">{record.duration}h</span>
                     {record.cost !== undefined && (
                       <>
-                        <span className="text-slate-300 dark:text-zinc-700">·</span>
-                        <span className="font-mono text-slate-700 dark:text-zinc-300">
+                        <span>·</span>
+                        <span className="font-mono text-[var(--text-primary)]">
                           ${record.cost}
                         </span>
                       </>
                     )}
                   </div>
                   {record.findings && (
-                    <p className="text-xs text-slate-600 dark:text-zinc-400 bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md p-2.5 mt-2.5">
+                    <p className="text-[12px] text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border-default)] rounded-[6px] p-2.5 mt-2.5">
                       {record.findings}
                     </p>
                   )}
-                </div>
+                </Card>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </section>
-    </div>
-  );
-}
-
-function QuickStat({
-  label,
-  value,
-  danger,
-}: {
-  label: string;
-  value: string | number;
-  danger?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between text-xs py-1.5 border-b border-slate-100 dark:border-zinc-800/60 last:border-0">
-      <span className="text-slate-500 dark:text-zinc-400">{label}</span>
-      <span
-        className={clsx(
-          'font-mono font-medium tabular-nums',
-          danger ? 'text-red-700 dark:text-red-400' : 'text-slate-800 dark:text-zinc-200'
-        )}
-      >
-        {value}
-      </span>
     </div>
   );
 }

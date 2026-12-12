@@ -1,4 +1,6 @@
-const API = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api';
+import { extractSafeApiErrorMessage } from '../utils/errorSanitizer';
+
+const API = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api').replace(/\/+$/, '');
 
 export interface AlertRecipient {
   id: number;
@@ -67,29 +69,21 @@ export interface EquipmentAlertState {
   updatedAt: string;
 }
 
-async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = await res.json();
-    if (typeof body?.detail === 'string') return body.detail;
-    if (Array.isArray(body?.detail) && body.detail[0]?.msg) {
-      return String(body.detail[0].msg);
-    }
-  } catch {
-    // Ignore non-JSON bodies
-  }
-  return `${fallback} (${res.status})`;
-}
+// Safe response error parser delegates to shared sanitizer utility
 
-export async function fetchSmtpConfigStatus(): Promise<SmtpConfigStatus> {
-  const res = await fetch(`${API}/notifications/config-status`);
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to fetch SMTP status'));
+export async function fetchSmtpConfigStatus(signal?: AbortSignal): Promise<SmtpConfigStatus> {
+  const res = await fetch(`${API}/notifications/config-status`, { signal });
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, 'Failed to fetch SMTP status'));
   return res.json();
 }
 
-export async function fetchRecipients(equipmentId?: string): Promise<AlertRecipient[]> {
+export async function fetchRecipients(
+  equipmentId?: string,
+  signal?: AbortSignal,
+): Promise<AlertRecipient[]> {
   const qs = equipmentId ? `?equipmentId=${encodeURIComponent(equipmentId)}` : '';
-  const res = await fetch(`${API}/notifications/recipients${qs}`);
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to fetch recipients'));
+  const res = await fetch(`${API}/notifications/recipients${qs}`, { signal });
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, 'Failed to fetch recipients'));
   return res.json();
 }
 
@@ -101,7 +95,7 @@ export async function createRecipient(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to add recipient'));
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, 'Failed to add recipient'));
   return res.json();
 }
 
@@ -114,33 +108,36 @@ export async function updateRecipient(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update recipient'));
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, 'Failed to update recipient'));
   return res.json();
 }
 
 export async function deleteRecipient(id: number): Promise<void> {
   const res = await fetch(`${API}/notifications/recipients/${id}`, { method: 'DELETE' });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to remove recipient'));
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, 'Failed to remove recipient'));
 }
 
-export async function fetchNotificationLogs(filters?: {
-  equipmentId?: string;
-  status?: string;
-  limit?: number;
-}): Promise<EmailNotificationLog[]> {
+export async function fetchNotificationLogs(
+  filters?: {
+    equipmentId?: string;
+    status?: string;
+    limit?: number;
+  },
+  signal?: AbortSignal,
+): Promise<EmailNotificationLog[]> {
   const params = new URLSearchParams();
   if (filters?.equipmentId) params.set('equipmentId', filters.equipmentId);
   if (filters?.status) params.set('status', filters.status);
   if (filters?.limit) params.set('limit', String(filters.limit));
   const qs = params.toString();
-  const res = await fetch(`${API}/notifications/logs${qs ? `?${qs}` : ''}`);
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to fetch notification logs'));
+  const res = await fetch(`${API}/notifications/logs${qs ? `?${qs}` : ''}`, { signal });
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, 'Failed to fetch notification logs'));
   return res.json();
 }
 
-export async function fetchAlertStates(): Promise<EquipmentAlertState[]> {
-  const res = await fetch(`${API}/notifications/states`);
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to fetch alert states'));
+export async function fetchAlertStates(signal?: AbortSignal): Promise<EquipmentAlertState[]> {
+  const res = await fetch(`${API}/notifications/states`, { signal });
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, 'Failed to fetch alert states'));
   return res.json();
 }
 
@@ -153,7 +150,7 @@ export async function sendTestEmail(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, equipmentId: equipmentId || null }),
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to send test email'));
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, 'Failed to send test email'));
   return res.json();
 }
 
@@ -161,6 +158,6 @@ export async function evaluateEquipmentAlerts(equipmentId: string): Promise<Reco
   const res = await fetch(`${API}/notifications/evaluate/${encodeURIComponent(equipmentId)}`, {
     method: 'POST',
   });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to evaluate equipment'));
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, 'Failed to evaluate equipment'));
   return res.json();
 }

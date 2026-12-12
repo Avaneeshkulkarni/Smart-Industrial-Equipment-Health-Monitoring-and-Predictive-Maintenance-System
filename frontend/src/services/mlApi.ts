@@ -1,6 +1,7 @@
 import type { Alert, Prediction } from '../types';
+import { extractSafeApiErrorMessage } from '../utils/errorSanitizer';
 
-const API = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api';
+const API = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api').replace(/\/+$/, '');
 
 export interface MLTelemetryInput {
   vibration_rms: number;
@@ -11,6 +12,31 @@ export interface MLTelemetryInput {
   ambient_temp: number;
   hours_since_maintenance: number;
   history?: Array<Record<string, number>>;
+}
+
+export interface MLModelStatusEntry {
+  available: boolean;
+  status: string;
+  modelType?: string;
+  artifact?: string;
+  description?: string;
+  reason?: string;
+}
+
+export interface MLStatusResponse {
+  models: Record<string, MLModelStatusEntry>;
+}
+
+export interface MLMetadataResponse {
+  loaded: boolean;
+  equipmentType: string;
+  message?: string;
+  metadata?: {
+    features?: string[];
+    threshold?: number;
+    weights?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
 }
 
 export interface MLPredictionResponse {
@@ -46,7 +72,7 @@ export interface MLPredictionResponse {
     precision?: number;
     recall?: number;
     f1?: number;
-    [key: string]: any;
+    [key: string]: unknown;
   };
   equipmentId?: string;
   equipmentName?: string;
@@ -54,17 +80,38 @@ export interface MLPredictionResponse {
   normalizedType?: string;
 }
 
+export async function fetchMlStatus(signal?: AbortSignal): Promise<MLStatusResponse> {
+  const res = await fetch(`${API}/ml/status`, { signal });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch ML model status: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchModelMetadata(
+  equipmentType: string,
+  signal?: AbortSignal,
+): Promise<MLMetadataResponse> {
+  const res = await fetch(`${API}/ml/${encodeURIComponent(equipmentType)}/metadata`, { signal });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch model metadata: ${res.status}`);
+  }
+  return res.json();
+}
+
 export async function runEquipmentInference(
   equipmentType: string,
-  telemetry: MLTelemetryInput
+  telemetry: MLTelemetryInput,
+  signal?: AbortSignal,
 ): Promise<MLPredictionResponse> {
-  const res = await fetch(`${API}/ml/predict/${equipmentType}`, {
+  const res = await fetch(`${API}/ml/predict/${encodeURIComponent(equipmentType)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(telemetry),
+    signal,
   });
   if (!res.ok) {
-    throw new Error(`ML inference failed: ${res.status} ${res.statusText}`);
+    throw new Error(await extractSafeApiErrorMessage(res, 'ML inference failed'));
   }
   return res.json();
 }
@@ -139,7 +186,8 @@ export interface CsvPredictionResponse {
 
 export async function predictCsvDataset(
   file: File,
-  equipmentType: string = 'pump'
+  equipmentType: string = 'pump',
+  signal?: AbortSignal,
 ): Promise<CsvPredictionResponse> {
   const formData = new FormData();
   formData.append('file', file);
@@ -150,21 +198,12 @@ export async function predictCsvDataset(
     {
       method: 'POST',
       body: formData,
-    }
+      signal,
+    },
   );
 
   if (!res.ok) {
-    let message = `CSV prediction failed (${res.status})`;
-    try {
-      const errBody = await res.json();
-      if (errBody?.detail) {
-        message = typeof errBody.detail === 'string' ? errBody.detail : JSON.stringify(errBody.detail);
-      }
-    } catch {
-      // Fallback to status text if response is not JSON
-      message = `CSV prediction failed: ${res.status} ${res.statusText}`;
-    }
-    throw new Error(message);
+    throw new Error(await extractSafeApiErrorMessage(res, 'CSV prediction failed'));
   }
 
   return res.json();

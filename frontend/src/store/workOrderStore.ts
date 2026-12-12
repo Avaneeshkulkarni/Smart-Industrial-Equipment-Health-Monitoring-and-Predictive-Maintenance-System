@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { WorkOrder, WorkOrderStatus } from '../types';
 import { fetchWorkOrders } from '../services/maintenanceApi';
+import { sanitizeErrorMessage } from '../utils/errorSanitizer';
 
 // Work order state is client-local (mutations before backend write endpoints are wired)
 // Initial data is fetched from the API on first load.
@@ -26,7 +27,7 @@ export const useWorkOrderStore = create<WorkOrderState>((set, get) => ({
       const orders = await fetchWorkOrders();
       set({ workOrders: orders, initialized: true });
     } catch (e) {
-      console.error('Failed to fetch work orders:', e);
+      console.error('Failed to fetch work orders:', sanitizeErrorMessage(e, 'Request error'));
     }
   },
 

@@ -1,27 +1,69 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Activity, Lock, User, Sun, Moon } from 'lucide-react';
+import { Eye, EyeOff, Sun, Moon, Monitor } from 'lucide-react';
 import type { UserRole } from '../types';
-import { useAppStore } from '../store/appStore';
-import { clsx } from 'clsx';
+import { useAppStore, type ThemePreference } from '../store/appStore';
+import { Button } from '../components/ui/Button';
+import { Input, Label } from '../components/ui/Input';
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from '../components/ui/Select';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+} from '../components/ui/DropdownMenu';
+import { cn } from '../components/ui/cn';
 
 const ROLES: { value: UserRole; label: string; description: string }[] = [
   { value: 'plant-manager', label: 'Plant Manager', description: 'Plant KPIs & reporting' },
-  { value: 'maintenance',   label: 'Maintenance',   description: 'Work orders & fault diagnosis' },
-  { value: 'operator',      label: 'Operator',      description: 'Equipment status & alerts' },
-  { value: 'admin',         label: 'Administrator', description: 'System configuration' },
+  { value: 'maintenance', label: 'Maintenance', description: 'Work orders & fault diagnosis' },
+  { value: 'operator', label: 'Operator', description: 'Equipment status & alerts' },
+  { value: 'admin', label: 'Administrator', description: 'System configuration' },
 ];
 
 const DEMO_CREDENTIALS = [
-  { email: 'manager@predictx.io',  password: 'demo123', role: 'plant-manager' as UserRole, name: 'Alex Morgan' },
-  { email: 'tech@predictx.io',     password: 'demo123', role: 'maintenance' as UserRole,   name: 'Jordan Patel' },
-  { email: 'operator@predictx.io', password: 'demo123', role: 'operator' as UserRole,      name: 'Samira Chen' },
-  { email: 'admin@predictx.io',    password: 'demo123', role: 'admin' as UserRole,         name: 'Elena Vance' },
+  {
+    email: 'manager@predictx.io',
+    password: 'demo123',
+    role: 'plant-manager' as UserRole,
+    name: 'Alex Morgan',
+  },
+  {
+    email: 'tech@predictx.io',
+    password: 'demo123',
+    role: 'maintenance' as UserRole,
+    name: 'Jordan Patel',
+  },
+  {
+    email: 'operator@predictx.io',
+    password: 'demo123',
+    role: 'operator' as UserRole,
+    name: 'Samira Chen',
+  },
+  {
+    email: 'admin@predictx.io',
+    password: 'demo123',
+    role: 'admin' as UserRole,
+    name: 'Elena Vance',
+  },
 ];
+
+const THEME_META: Record<ThemePreference, { label: string; icon: React.ElementType }> = {
+  light: { label: 'Light', icon: Sun },
+  dark: { label: 'Dark', icon: Moon },
+  system: { label: 'System', icon: Monitor },
+};
 
 export function Login(): React.ReactElement {
   const navigate = useNavigate();
-  const { theme, toggleTheme } = useAppStore();
+  const { themePreference, setThemePreference } = useAppStore();
   const [email, setEmail] = useState('manager@predictx.io');
   const [password, setPassword] = useState('demo123');
   const [role, setRole] = useState<UserRole>('plant-manager');
@@ -29,20 +71,43 @@ export function Login(): React.ReactElement {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const ThemeIcon = THEME_META[themePreference].icon;
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    setLoading(true);
 
-    await new Promise((r) => setTimeout(r, 350));
-    const match = DEMO_CREDENTIALS.find((c) => c.email === email && c.password === password);
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError('Enter a valid work email address.');
+      return;
+    }
+    if (!password) {
+      setError('Enter your password.');
+      return;
+    }
+
+    setLoading(true);
+    await new Promise((r) => setTimeout(r, 200));
+
+    const match = DEMO_CREDENTIALS.find(
+      (c) => c.email === trimmedEmail && c.password === password
+    );
 
     if (match || password === 'demo123') {
-      localStorage.setItem(
-        'predictx_auth',
-        JSON.stringify({ email, role, name: match?.name ?? 'Alex Morgan' })
-      );
-      navigate('/dashboard');
+      try {
+        localStorage.setItem(
+          'predictx_auth',
+          JSON.stringify({
+            email: trimmedEmail,
+            role,
+            name: match?.name ?? trimmedEmail,
+          })
+        );
+        navigate('/dashboard');
+      } catch {
+        setError('Browser storage is unavailable. Enable local storage to sign in.');
+      }
     } else {
       setError('Invalid credentials. Select one of the demo profiles below.');
     }
@@ -50,176 +115,163 @@ export function Login(): React.ReactElement {
   }
 
   return (
-    <div className="min-h-screen bg-[#f4f5f7] dark:bg-[#0b0d11] text-slate-900 dark:text-zinc-100 flex items-center justify-center p-4 relative">
-      <button
-        type="button"
-        onClick={toggleTheme}
-        className="absolute top-4 right-4 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white hover:bg-slate-100 dark:bg-[#11141a] dark:hover:bg-zinc-800 border border-slate-200 dark:border-zinc-800 text-xs font-medium text-slate-700 dark:text-zinc-300 transition-colors cursor-pointer"
-        aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-      >
-        {theme === 'dark' ? (
-          <>
-            <Sun size={14} className="text-amber-400" aria-hidden="true" />
-            <span>Light</span>
-          </>
-        ) : (
-          <>
-            <Moon size={14} className="text-slate-600" aria-hidden="true" />
-            <span>Dark</span>
-          </>
-        )}
-      </button>
+    <main className="relative flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-workspace)] px-4 py-12 text-[var(--text-primary)]">
+      {/* Top-right Appearance Selector */}
+      <div className="absolute right-4 top-4">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label={`Appearance (${THEME_META[themePreference].label})`}
+            >
+              <ThemeIcon size={14} aria-hidden="true" />
+              <span>{THEME_META[themePreference].label}</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuRadioGroup
+              value={themePreference}
+              onValueChange={(v) => setThemePreference(v as ThemePreference)}
+            >
+              {(['light', 'dark', 'system'] as ThemePreference[]).map((pref) => {
+                const Icon = THEME_META[pref].icon;
+                return (
+                  <DropdownMenuRadioItem key={pref} value={pref}>
+                    <Icon size={14} aria-hidden="true" />
+                    <span>{THEME_META[pref].label}</span>
+                  </DropdownMenuRadioItem>
+                );
+              })}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
 
-      <div className="w-full max-w-md space-y-6">
-        {/* Brand */}
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center">
-            <Activity size={18} className="text-white" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="text-lg font-semibold text-slate-900 dark:text-zinc-100 tracking-tight">
-              PredictX
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-zinc-500">
-              Industrial Equipment Health & Predictive Maintenance
-            </p>
-          </div>
-        </div>
+      {/* Centered V4.1 Sign-in Container */}
+      <div className="flex w-full max-w-[400px] flex-col items-center gap-6">
+        <h1 className="text-[24px] font-semibold leading-8 tracking-tight text-[var(--text-primary)]">
+          PredictX
+        </h1>
 
-        {/* Sign-in Card */}
-        <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-6 space-y-5 shadow-xs dark:shadow-none">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-zinc-100">
-              Sign in to workspace
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-              Access live equipment telemetry, anomaly detection, and batch CSV scoring.
-            </p>
-          </div>
+        <div className="w-full rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-card)] p-6 space-y-5">
+          <h2 className="text-[20px] font-semibold leading-8 text-[var(--text-primary)]">
+            Sign in to PredictX
+          </h2>
 
           <form onSubmit={handleLogin} noValidate className="space-y-4">
-            <div>
-              <label htmlFor="email" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
-                Work email
-              </label>
-              <div className="relative">
-                <User size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" aria-hidden="true" />
-                <input
-                  id="email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100 rounded-md pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition-colors"
-                  placeholder="operator@predictx.io"
-                  autoComplete="email"
-                  required
-                />
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="login-email">Email address</Label>
+              <Input
+                id="login-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@company.com"
+                autoComplete="email"
+                required
+              />
             </div>
 
-            <div>
-              <label htmlFor="password" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
-                Password
-              </label>
+            <div className="space-y-1.5">
+              <Label htmlFor="login-password">Password</Label>
               <div className="relative">
-                <Lock size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" aria-hidden="true" />
-                <input
-                  id="password"
+                <Input
+                  id="login-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100 rounded-md pl-9 pr-9 py-2 text-sm focus:outline-none focus:border-blue-500 transition-colors"
-                  placeholder="••••••••"
+                  placeholder="Enter password"
                   autoComplete="current-password"
+                  className="pr-10"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-zinc-500 dark:hover:text-zinc-300 cursor-pointer"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
-                  {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                  {showPassword ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
                 </button>
               </div>
             </div>
 
-            <div>
-              <label htmlFor="role" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
-                Role
-              </label>
-              <select
-                id="role"
-                value={role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-                className="w-full bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition-colors"
-                aria-label="Select your role"
-              >
-                {ROLES.map((r) => (
-                  <option key={r.value} value={r.value} className="bg-white dark:bg-[#11141a] text-slate-900 dark:text-zinc-100">
-                    {r.label} — {r.description}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-1.5">
+              <Label htmlFor="login-role">Role</Label>
+              <Select value={role} onValueChange={(val) => setRole(val as UserRole)}>
+                <SelectTrigger id="login-role" aria-label="Select your role">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ROLES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label} — {r.description}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             {error && (
               <div
-                className="bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 rounded-md px-3 py-2 text-xs text-red-700 dark:text-red-400"
                 role="alert"
+                className="rounded-[8px] border border-[var(--status-critical-border)] bg-[var(--status-critical-surface)] px-3 py-2 text-[13px] text-[var(--status-critical-text)]"
               >
                 {error}
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className={clsx(
-                'w-full py-2 rounded-md text-sm font-medium transition-colors cursor-pointer',
-                loading
-                  ? 'bg-slate-200 text-slate-500 dark:bg-zinc-800 dark:text-zinc-500 cursor-not-allowed'
-                  : 'bg-blue-600 hover:bg-blue-500 text-white'
-              )}
-              aria-busy={loading}
-            >
+            <Button type="submit" disabled={loading} aria-busy={loading} className="w-full">
               {loading ? 'Signing in…' : 'Sign in'}
-            </button>
+            </Button>
           </form>
 
-          {/* Demo Profiles */}
-          <div className="pt-4 border-t border-slate-200 dark:border-zinc-800">
-            <p className="text-xs font-medium text-slate-500 dark:text-zinc-400 mb-2">Demo profiles</p>
+          {/* Preserved Demo Profiles */}
+          <div className="border-t border-[var(--border-default)] pt-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[12px] font-medium text-[var(--text-secondary)]">
+                Demo profiles
+              </p>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                Local browser session
+              </span>
+            </div>
             <div className="grid grid-cols-2 gap-2">
-              {DEMO_CREDENTIALS.map((c) => (
-                <button
-                  key={c.email}
-                  type="button"
-                  onClick={() => {
-                    setEmail(c.email);
-                    setPassword(c.password);
-                    setRole(c.role);
-                  }}
-                  className={clsx(
-                    'text-left px-2.5 py-2 rounded-md border text-xs transition-colors cursor-pointer',
-                    email === c.email
-                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/10 text-slate-900 dark:text-zinc-100'
-                      : 'border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#0b0d11] text-slate-600 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-700 hover:text-slate-900 dark:hover:text-zinc-200'
-                  )}
-                  aria-label={`Use ${c.role} credentials`}
-                >
-                  <span className="font-medium text-slate-800 dark:text-zinc-200 block">
-                    {ROLES.find((r) => r.value === c.role)?.label ?? c.role}
-                  </span>
-                  <span className="text-[11px] text-slate-500 dark:text-zinc-500 truncate block">
-                    {c.email}
-                  </span>
-                </button>
-              ))}
+              {DEMO_CREDENTIALS.map((c) => {
+                const isSelected = email === c.email && role === c.role;
+                return (
+                  <button
+                    key={c.email}
+                    type="button"
+                    onClick={() => {
+                      setEmail(c.email);
+                      setPassword(c.password);
+                      setRole(c.role);
+                      setError('');
+                    }}
+                    className={cn(
+                      'rounded-[8px] border px-2.5 py-2 text-left transition-colors cursor-pointer min-h-[44px]',
+                      isSelected
+                        ? 'border-[var(--border-interactive)] bg-[var(--bg-selected)] text-[var(--text-primary)]'
+                        : 'border-[var(--border-default)] bg-[var(--bg-workspace)] text-[var(--text-secondary)] hover:border-[var(--border-interactive)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    )}
+                    aria-label={`Use ${c.role} demo profile`}
+                    aria-pressed={isSelected}
+                  >
+                    <span className="block text-[12px] font-medium text-[var(--text-primary)]">
+                      {ROLES.find((r) => r.value === c.role)?.label ?? c.role}
+                    </span>
+                    <span className="block truncate text-[11px] font-mono text-[var(--text-secondary)]">
+                      {c.email}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
