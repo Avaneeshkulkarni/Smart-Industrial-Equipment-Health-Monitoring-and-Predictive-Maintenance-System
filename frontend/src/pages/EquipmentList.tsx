@@ -1,353 +1,467 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { Search, LayoutGrid, List, ArrowUpDown, ChevronRight, Cpu } from 'lucide-react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { ArrowDown, ArrowUp, ArrowUpDown, Search, ServerOff, X } from 'lucide-react';
 import { fetchEquipment } from '../services/equipmentApi';
 import { StatusBadge } from '../components/shared/StatusBadge';
-import { SkeletonCard, EmptyState, ErrorState } from '../components/shared/Feedback';
-import equipmentConfig from '../config/equipmentConfig';
-import type { EquipmentType, EquipmentStatus } from '../types';
-import { clsx } from 'clsx';
+import { EmptyState, ErrorState, SkeletonCard, StaleDataBanner } from '../components/shared/Feedback';
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Input';
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from '../components/ui/Select';
+import {
+  TableContainer,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '../components/ui/Table';
+import {
+  CONDITION_PRIORITY,
+  formatEquipmentHealthScore,
+  formatEquipmentTypeLabel,
+  getNumericHealthScore,
+  normalizeEquipmentCondition,
+  type NormalizedCondition,
+} from '../utils/equipment';
 
-type SortBy = 'healthScore' | 'name' | 'id' | 'operatingHours';
-type ViewMode = 'grid' | 'list';
+type SortField = 'id' | 'type' | 'location' | 'healthScore' | 'condition' | 'operatingHours';
+type SortDirection = 'asc' | 'desc';
 
-const TYPE_FILTERS: { value: EquipmentType | ''; label: string }[] = [
-  { value: '', label: 'All Equipment Types' },
-  { value: 'cnc_machine', label: 'CNC Machines' },
-  { value: 'compressor', label: 'Compressors' },
-  { value: 'pump', label: 'Centrifugal Pumps' },
-  { value: 'robotic_arm', label: 'Robotic Arms' },
-];
+const ALL_VALUE = '__all__';
+const PAGE_SIZE = 10;
 
-const STATUS_FILTERS: { value: EquipmentStatus | ''; label: string }[] = [
-  { value: '', label: 'All Statuses' },
-  { value: 'healthy', label: 'Healthy' },
-  { value: 'warning', label: 'Warning' },
-  { value: 'critical', label: 'Critical' },
-  { value: 'offline', label: 'Offline' },
-];
+const BASE_TYPE_OPTIONS = ['cnc_machine', 'compressor', 'pump', 'robotic_arm', 'electric_motor'];
 
 export function EquipmentList(): React.ReactElement {
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<EquipmentType | ''>('');
-  const [statusFilter, setStatusFilter] = useState<EquipmentStatus | ''>('');
-  const [sortBy, setSortBy] = useState<SortBy>('healthScore');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [typeFilter, setTypeFilter] = useState<string>(ALL_VALUE);
+  const [conditionFilter, setConditionFilter] = useState<string>(ALL_VALUE);
+  const [sortBy, setSortBy] = useState<SortField>('condition');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
+  const [page, setPage] = useState(1);
 
-  const { data: equipment = [], isLoading, error, refetch } = useQuery({
+  const {
+    data: equipment,
+    isLoading,
+    error,
+    dataUpdatedAt,
+    refetch,
+  } = useQuery({
     queryKey: ['equipment'],
-    queryFn: () => fetchEquipment(),
+    queryFn: ({ signal }) => fetchEquipment(undefined, signal),
     refetchInterval: 2500,
+    placeholderData: keepPreviousData,
   });
 
-  const filtered = equipment
-    .filter((e) => {
-      if (typeFilter && e.type !== typeFilter) return false;
-      if (statusFilter && e.status !== statusFilter) return false;
-      if (search) {
-        const q = search.toLowerCase();
-        return (
-          e.name.toLowerCase().includes(q) ||
-          e.id.toLowerCase().includes(q) ||
-          e.location.toLowerCase().includes(q)
-        );
+  const hasData = Array.isArray(equipment);
+  const fleet = useMemo(() => (hasData ? equipment : []), [hasData, equipment]);
+
+  // Dynamically combine baseline known types and any extra/unknown types returned by backend
+  const typeOptions = useMemo(() => {
+    const seen = new Set<string>(BASE_TYPE_OPTIONS);
+    for (const eq of fleet) {
+      if (typeof eq.type === 'string' && eq.type.trim()) {
+        seen.add(eq.type.trim().toLowerCase());
       }
+    }
+    return Array.from(seen).map((value) => ({
+      value,
+      label: formatEquipmentTypeLabel(value),
+    }));
+  }, [fleet]);
+
+  const hasUnknownCondition = useMemo(
+    () => fleet.some((eq) => normalizeEquipmentCondition(eq.status) === 'unknown'),
+    [fleet]
+  );
+
+  const conditionOptions = useMemo(() => {
+    const base: { value: NormalizedCondition; label: string }[] = [
+      { value: 'healthy', label: 'Healthy' },
+      { value: 'warning', label: 'Warning' },
+      { value: 'critical', label: 'Critical' },
+      { value: 'offline', label: 'Offline' },
+    ];
+    if (hasUnknownCondition) {
+      base.push({ value: 'unknown', label: 'Unknown' });
+    }
+    return base;
+  }, [hasUnknownCondition]);
+
+  const hasActiveFilters =
+    search.trim().length > 0 || typeFilter !== ALL_VALUE || conditionFilter !== ALL_VALUE;
+
+  const filteredAndSorted = useMemo(() => {
+    const q = search.trim().toLowerCase();
+
+    const filtered = fleet.filter((eq) => {
+      if (typeFilter !== ALL_VALUE) {
+        const eqType = typeof eq.type === 'string' ? eq.type.trim().toLowerCase() : '';
+        if (eqType !== typeFilter) return false;
+      }
+
+      if (conditionFilter !== ALL_VALUE) {
+        if (normalizeEquipmentCondition(eq.status) !== conditionFilter) return false;
+      }
+
+      if (q) {
+        const idMatch = eq.id?.toLowerCase().includes(q) ?? false;
+        const nameMatch = eq.name?.toLowerCase().includes(q) ?? false;
+        const locMatch = eq.location?.toLowerCase().includes(q) ?? false;
+        if (!idMatch && !nameMatch && !locMatch) return false;
+      }
+
       return true;
-    })
-    .sort((a, b) => {
-      let cmp = 0;
-      if (sortBy === 'healthScore') cmp = a.healthScore - b.healthScore;
-      else if (sortBy === 'name') cmp = a.name.localeCompare(b.name);
-      else if (sortBy === 'id') cmp = a.id.localeCompare(b.id);
-      else if (sortBy === 'operatingHours') cmp = a.operatingHours - b.operatingHours;
-      return sortDir === 'asc' ? cmp : -cmp;
     });
 
-  function toggleSort(field: SortBy) {
-    if (sortBy === field) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    else {
+    return [...filtered].sort((a, b) => {
+      let cmp = 0;
+
+      if (sortBy === 'condition') {
+        const cA = CONDITION_PRIORITY[normalizeEquipmentCondition(a.status)];
+        const cB = CONDITION_PRIORITY[normalizeEquipmentCondition(b.status)];
+        cmp = cA - cB;
+        if (cmp === 0) {
+          const sA = getNumericHealthScore(a);
+          const sB = getNumericHealthScore(b);
+          if (sA !== null && sB !== null) cmp = sA - sB;
+          else if (sA !== null) cmp = -1;
+          else if (sB !== null) cmp = 1;
+        }
+      } else if (sortBy === 'healthScore') {
+        const sA = getNumericHealthScore(a);
+        const sB = getNumericHealthScore(b);
+        if (sA === null && sB === null) cmp = 0;
+        else if (sA === null) return 1; // Always keep unavailable/offline health scores at the end
+        else if (sB === null) return -1;
+        else cmp = sA - sB;
+      } else if (sortBy === 'id') {
+        cmp = a.id.localeCompare(b.id);
+      } else if (sortBy === 'type') {
+        cmp = formatEquipmentTypeLabel(a.type).localeCompare(formatEquipmentTypeLabel(b.type));
+      } else if (sortBy === 'location') {
+        cmp = (a.location || '').localeCompare(b.location || '');
+      } else if (sortBy === 'operatingHours') {
+        const hA = typeof a.operatingHours === 'number' ? a.operatingHours : -1;
+        const hB = typeof b.operatingHours === 'number' ? b.operatingHours : -1;
+        cmp = hA - hB;
+      }
+
+      if (cmp === 0) cmp = a.id.localeCompare(b.id);
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [fleet, search, typeFilter, conditionFilter, sortBy, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const startIndex = (safePage - 1) * PAGE_SIZE;
+  const paginatedRows = filteredAndSorted.slice(startIndex, startIndex + PAGE_SIZE);
+
+  function toggleSort(field: SortField) {
+    if (sortBy === field) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
       setSortBy(field);
       setSortDir('asc');
     }
+    setPage(1);
+  }
+
+  function clearFilters() {
+    setSearch('');
+    setTypeFilter(ALL_VALUE);
+    setConditionFilter(ALL_VALUE);
+    setPage(1);
+  }
+
+  function getAriaSort(field: SortField): 'ascending' | 'descending' | 'none' {
+    if (sortBy !== field) return 'none';
+    return sortDir === 'asc' ? 'ascending' : 'descending';
   }
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-200 dark:border-zinc-800/90">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-zinc-100 tracking-tight">
-            Equipment Fleet
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-            Live ML health scores, operating hours, and telemetry status across all assets
-          </p>
-        </div>
-        <span className="text-xs font-mono text-slate-500 dark:text-zinc-400">
-          {filtered.length} of {equipment.length} assets
-        </span>
+    <div className="space-y-6">
+      {/* Page Title */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-[24px] font-semibold leading-8 tracking-tight text-[var(--text-primary)]">
+          Equipment inventory
+        </h2>
       </div>
 
-      {/* Filter Bar */}
-      <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-3 flex flex-wrap items-center gap-2.5">
-        <div className="relative flex-1 min-w-56">
+      {error && hasData && (
+        <StaleDataBanner
+          dataUpdatedAt={dataUpdatedAt}
+          error={error}
+          onRetry={() => refetch()}
+          subject="equipment inventory"
+        />
+      )}
+
+      {/* Search & Filters */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative w-full sm:w-[320px]">
           <Search
-            size={14}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
+            size={15}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]"
             aria-hidden="true"
           />
-          <input
+          <Input
             id="equipment-search"
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name, ID, or location…"
-            className="w-full bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-200 rounded-md pl-9 pr-3 py-1.5 text-xs focus:outline-none focus:border-blue-500 transition-colors placeholder:text-slate-400 dark:placeholder:text-zinc-500"
-            aria-label="Search equipment"
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search equipment…"
+            aria-label="Search equipment by ID, name, or location"
+            className="pl-9"
           />
         </div>
 
-        <select
-          id="type-filter"
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value as EquipmentType | '')}
-          className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 text-xs rounded-md px-3 py-1.5 focus:outline-none focus:border-blue-500 cursor-pointer"
-          aria-label="Filter by equipment type"
-        >
-          {TYPE_FILTERS.map((f) => (
-            <option key={f.value} value={f.value} className="bg-white dark:bg-[#11141a]">
-              {f.label}
-            </option>
-          ))}
-        </select>
-
-        <select
-          id="status-filter"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as EquipmentStatus | '')}
-          className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 text-xs rounded-md px-3 py-1.5 focus:outline-none focus:border-blue-500 cursor-pointer"
-          aria-label="Filter by status"
-        >
-          {STATUS_FILTERS.map((f) => (
-            <option key={f.value} value={f.value} className="bg-white dark:bg-[#11141a]">
-              {f.label}
-            </option>
-          ))}
-        </select>
-
-        <button
-          onClick={() => toggleSort('healthScore')}
-          className={clsx(
-            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer',
-            sortBy === 'healthScore'
-              ? 'bg-blue-50 border-blue-300 text-blue-700 dark:bg-blue-500/10 dark:border-blue-500/40 dark:text-blue-400'
-              : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 dark:bg-[#0b0d11] dark:border-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
-          )}
-          aria-label="Sort by health score"
-        >
-          <ArrowUpDown size={12} />
-          Health {sortBy === 'healthScore' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
-        </button>
-
-        <div className="flex bg-slate-100 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 rounded-md overflow-hidden ml-auto">
-          <button
-            onClick={() => setViewMode('list')}
-            className={clsx(
-              'p-1.5 transition-colors cursor-pointer',
-              viewMode === 'list'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
-                : 'text-slate-500 hover:text-slate-800 dark:text-zinc-500 dark:hover:text-zinc-200'
-            )}
-            aria-pressed={viewMode === 'list'}
-            aria-label="Table view"
+        <div className="w-full sm:w-[196px]">
+          <Select
+            value={typeFilter}
+            onValueChange={(val) => {
+              setTypeFilter(val);
+              setPage(1);
+            }}
           >
-            <List size={15} />
-          </button>
-          <button
-            onClick={() => setViewMode('grid')}
-            className={clsx(
-              'p-1.5 transition-colors cursor-pointer',
-              viewMode === 'grid'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
-                : 'text-slate-500 hover:text-slate-800 dark:text-zinc-500 dark:hover:text-zinc-200'
-            )}
-            aria-pressed={viewMode === 'grid'}
-            aria-label="Grid view"
-          >
-            <LayoutGrid size={15} />
-          </button>
+            <SelectTrigger id="type-filter" aria-label="Filter by equipment type">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_VALUE}>All equipment types</SelectItem>
+              {typeOptions.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
+
+        <div className="w-full sm:w-[168px]">
+          <Select
+            value={conditionFilter}
+            onValueChange={(val) => {
+              setConditionFilter(val);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger id="condition-filter" aria-label="Filter by condition">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_VALUE}>All conditions</SelectItem>
+              {conditionOptions.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {hasActiveFilters && (
+          <Button variant="ghost" size="sm" onClick={clearFilters}>
+            <X size={14} aria-hidden="true" />
+            <span>Clear filters</span>
+          </Button>
+        )}
+
+        <span className="text-[13px] text-[var(--text-secondary)] tabular-nums sm:ml-auto">
+          {!hasData
+            ? '—'
+            : hasActiveFilters
+            ? `${filteredAndSorted.length} of ${fleet.length} equipment`
+            : `${fleet.length} equipment`}
+        </span>
       </div>
 
-      {/* Content */}
-      {isLoading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <SkeletonCard key={i} className="h-36" />
-          ))}
-        </div>
-      ) : error ? (
-        <ErrorState error={error} onRetry={refetch} />
-      ) : filtered.length === 0 ? (
+      {/* Table Content */}
+      {isLoading && !hasData ? (
+        <SkeletonCard className="h-72" />
+      ) : error && !hasData ? (
+        <ErrorState error={error} onRetry={() => refetch()} />
+      ) : fleet.length === 0 ? (
+        <EmptyState
+          icon={ServerOff}
+          title="No equipment registered"
+          description="No equipment records were returned by the backend API."
+        />
+      ) : filteredAndSorted.length === 0 ? (
         <EmptyState
           icon={Search}
           title="No matching equipment"
-          description="Try broadening your search term or clearing active filters."
+          description="Try broadening your search query or clearing active filters."
           action={
-            <button
-              onClick={() => {
-                setSearch('');
-                setTypeFilter('');
-                setStatusFilter('');
-              }}
-              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-md text-xs transition-colors cursor-pointer"
-            >
-              Reset filters
-            </button>
+            <Button variant="secondary" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
           }
         />
-      ) : viewMode === 'list' ? (
-        <div className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-[#161a22] border-b border-slate-200 dark:border-zinc-800 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                  <th className="py-2.5 px-4">Asset</th>
-                  <th className="py-2.5 px-4">Category</th>
-                  <th className="py-2.5 px-4 hidden md:table-cell">Location</th>
-                  <th className="py-2.5 px-4 hidden sm:table-cell text-right">Runtime</th>
-                  <th className="py-2.5 px-4 text-right">Health</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  <th className="py-2.5 px-4 w-8" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/70">
-                {filtered.map((eq) => {
-                  const cfg = equipmentConfig[eq.type];
-                  const Icon = cfg?.icon ?? Cpu;
+      ) : (
+        <div className="space-y-4">
+          <TableContainer>
+            <Table aria-label="Equipment inventory table">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <SortableHead
+                    label="Equipment"
+                    active={sortBy === 'id'}
+                    direction={sortDir}
+                    ariaSort={getAriaSort('id')}
+                    onClick={() => toggleSort('id')}
+                  />
+                  <SortableHead
+                    label="Type"
+                    active={sortBy === 'type'}
+                    direction={sortDir}
+                    ariaSort={getAriaSort('type')}
+                    onClick={() => toggleSort('type')}
+                  />
+                  <SortableHead
+                    label="Location"
+                    active={sortBy === 'location'}
+                    direction={sortDir}
+                    ariaSort={getAriaSort('location')}
+                    onClick={() => toggleSort('location')}
+                  />
+                  <SortableHead
+                    label="Health score"
+                    active={sortBy === 'healthScore'}
+                    direction={sortDir}
+                    ariaSort={getAriaSort('healthScore')}
+                    onClick={() => toggleSort('healthScore')}
+                  />
+                  <SortableHead
+                    label="Condition"
+                    active={sortBy === 'condition'}
+                    direction={sortDir}
+                    ariaSort={getAriaSort('condition')}
+                    onClick={() => toggleSort('condition')}
+                  />
+                  <SortableHead
+                    label="Operating hours"
+                    active={sortBy === 'operatingHours'}
+                    direction={sortDir}
+                    ariaSort={getAriaSort('operatingHours')}
+                    onClick={() => toggleSort('operatingHours')}
+                  />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {paginatedRows.map((eq) => {
+                  const cond = normalizeEquipmentCondition(eq.status);
                   return (
-                    <tr
-                      key={eq.id}
-                      className="hover:bg-slate-50 dark:hover:bg-zinc-800/30 transition-colors group"
-                    >
-                      <td className="py-3 px-4">
-                        <Link to={`/equipment/${eq.id}`} className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-md bg-slate-100 dark:bg-[#161a22] border border-slate-200 dark:border-zinc-800 flex items-center justify-center text-slate-500 dark:text-zinc-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 flex-shrink-0">
-                            <Icon size={15} />
-                          </div>
-                          <div>
-                            <span className="font-medium text-slate-900 dark:text-zinc-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors block">
+                    <TableRow key={eq.id}>
+                      <TableCell>
+                        <Link
+                          to={`/equipment/${encodeURIComponent(eq.id)}`}
+                          className="inline-flex items-baseline gap-2 font-medium text-[var(--text-primary)] hover:underline"
+                        >
+                          <span className="font-mono">{eq.id}</span>
+                          {eq.name && (
+                            <span className="text-[13px] font-normal text-[var(--text-secondary)]">
                               {eq.name}
                             </span>
-                            <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-500">
-                              {eq.id}
-                            </span>
-                          </div>
-                        </Link>
-                      </td>
-                      <td className="py-3 px-4 text-slate-600 dark:text-zinc-300">
-                        {cfg?.displayName ?? eq.type}
-                      </td>
-                      <td className="py-3 px-4 text-slate-500 dark:text-zinc-400 hidden md:table-cell">
-                        {eq.location}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-zinc-300 hidden sm:table-cell">
-                        {eq.operatingHours.toLocaleString()} hrs
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <span
-                          className={clsx(
-                            'font-mono font-semibold tabular-nums',
-                            eq.healthScore >= 80
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : eq.healthScore >= 60
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : 'text-red-700 dark:text-red-400'
                           )}
-                        >
-                          {eq.healthScore.toFixed(1)}%
-                        </span>
-                      </td>
-                      <td className="py-3 px-4">
-                        <StatusBadge status={eq.status} size="sm" />
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <Link
-                          to={`/equipment/${eq.id}`}
-                          aria-label={`Inspect ${eq.name}`}
-                          className="text-slate-400 group-hover:text-slate-700 dark:text-zinc-600 dark:group-hover:text-zinc-300"
-                        >
-                          <ChevronRight size={15} />
                         </Link>
-                      </td>
-                    </tr>
+                      </TableCell>
+                      <TableCell>{formatEquipmentTypeLabel(eq.type)}</TableCell>
+                      <TableCell className="text-[var(--text-secondary-strong)]">
+                        {eq.location || '—'}
+                      </TableCell>
+                      <TableCell className="font-mono tabular-nums">
+                        {formatEquipmentHealthScore(eq)}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge status={cond} size="sm" />
+                      </TableCell>
+                      <TableCell className="font-mono tabular-nums text-[var(--text-secondary)]">
+                        {typeof eq.operatingHours === 'number' && Number.isFinite(eq.operatingHours)
+                          ? `${eq.operatingHours.toLocaleString()} hrs`
+                          : '—'}
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          {/* Footer & Pagination */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[13px] text-[var(--text-secondary)] tabular-nums">
+              {filteredAndSorted.length} of {fleet.length} assets · Page {safePage} of {totalPages}
+            </p>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, Math.min(p, totalPages) + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            )}
           </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filtered.map((eq) => {
-            const cfg = equipmentConfig[eq.type];
-            const Icon = cfg?.icon ?? Cpu;
-
-            return (
-              <Link
-                key={eq.id}
-                to={`/equipment/${eq.id}`}
-                className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 rounded-lg p-4 transition-colors group block"
-                aria-label={`${eq.name}, ${eq.status}, health ${eq.healthScore}%`}
-              >
-                <div className="flex items-start justify-between gap-3 mb-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-md bg-slate-100 dark:bg-[#161a22] border border-slate-200 dark:border-zinc-800 flex items-center justify-center text-slate-500 dark:text-zinc-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 flex-shrink-0">
-                      <Icon size={17} aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-zinc-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
-                        {eq.name}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-zinc-500 font-mono">{eq.id}</p>
-                    </div>
-                  </div>
-                  <StatusBadge status={eq.status} size="sm" />
-                </div>
-
-                <div className="flex items-end justify-between pt-3 border-t border-slate-100 dark:border-zinc-800/80">
-                  <div>
-                    <span className="text-[11px] text-slate-500 dark:text-zinc-500 block">
-                      Health Score
-                    </span>
-                    <span
-                      className={clsx(
-                        'text-lg font-semibold font-mono tabular-nums',
-                        eq.healthScore >= 80
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : eq.healthScore >= 60
-                          ? 'text-amber-700 dark:text-amber-400'
-                          : 'text-red-700 dark:text-red-400'
-                      )}
-                    >
-                      {eq.healthScore.toFixed(1)}%
-                    </span>
-                  </div>
-
-                  <div className="text-right min-w-0">
-                    <p className="text-xs text-slate-700 dark:text-zinc-300 truncate">{eq.location}</p>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-500 font-mono">
-                      {eq.operatingHours.toLocaleString()} hrs
-                    </p>
-                  </div>
-                </div>
-              </Link>
-            );
-          })}
         </div>
       )}
     </div>
+  );
+}
+
+interface SortableHeadProps {
+  label: string;
+  active: boolean;
+  direction: SortDirection;
+  ariaSort: 'ascending' | 'descending' | 'none';
+  onClick: () => void;
+}
+
+function SortableHead({
+  label,
+  active,
+  direction,
+  ariaSort,
+  onClick,
+}: SortableHeadProps): React.ReactElement {
+  const SortIcon = !active ? ArrowUpDown : direction === 'asc' ? ArrowUp : ArrowDown;
+  return (
+    <TableHead aria-sort={ariaSort}>
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex min-h-[24px] items-center gap-1.5 rounded-[4px] py-1 -my-1 text-[13px] font-medium text-[var(--text-primary)] hover:text-[var(--text-secondary-strong)] cursor-pointer"
+      >
+        <span>{label}</span>
+        <SortIcon
+          size={13}
+          className={active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}
+          aria-hidden="true"
+        />
+      </button>
+    </TableHead>
   );
 }

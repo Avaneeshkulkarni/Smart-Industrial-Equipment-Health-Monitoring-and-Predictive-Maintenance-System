@@ -1,6 +1,7 @@
 import type { Alert, AlertSeverity, AlertStatus } from '../types';
+import { extractSafeApiErrorMessage } from '../utils/errorSanitizer';
 
-const API = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api';
+const API = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api').replace(/\/+$/, '');
 
 export interface AlertFilters {
   severity?: AlertSeverity;
@@ -21,11 +22,11 @@ export async function fetchAlerts(filters?: AlertFilters): Promise<Alert[]> {
 }
 
 export async function acknowledgeAlert(alertId: string, _userId: string): Promise<void> {
-  const res = await fetch(`${API}/alerts/${alertId}/acknowledge`, { method: 'PATCH' });
-  if (!res.ok) throw new Error(`Failed to acknowledge alert ${alertId}: ${res.status}`);
+  const res = await fetch(`${API}/alerts/${encodeURIComponent(alertId)}/acknowledge`, { method: 'PATCH' });
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, `Failed to acknowledge alert ${alertId}`));
 }
 
 export async function resolveAlert(alertId: string): Promise<void> {
-  const res = await fetch(`${API}/alerts/${alertId}/resolve`, { method: 'PATCH' });
-  if (!res.ok) throw new Error(`Failed to resolve alert ${alertId}: ${res.status}`);
+  const res = await fetch(`${API}/alerts/${encodeURIComponent(alertId)}/resolve`, { method: 'PATCH' });
+  if (!res.ok) throw new Error(await extractSafeApiErrorMessage(res, `Failed to resolve alert ${alertId}`));
 }

@@ -3,14 +3,17 @@ import { AlertTriangle, XCircle, CheckCircle2, ChevronRight } from 'lucide-react
 import { Link } from 'react-router-dom';
 import type { Alert } from '../../types';
 import { StatusBadge } from './StatusBadge';
-import { getRelativeTime } from '../../utils/chartData';
-import { clsx } from 'clsx';
+import { formatRelativeAge } from '../../utils/chartData';
+import { Card } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { cn } from '../ui/cn';
 
 interface AlertPanelProps {
   alerts: Alert[];
   equipmentId?: string;
   onAcknowledge?: (id: string) => void;
   onResolve?: (id: string) => void;
+  pendingAlertId?: string | null;
   maxItems?: number;
   showActions?: boolean;
   className?: string;
@@ -18,8 +21,8 @@ interface AlertPanelProps {
 
 const SEVERITY_ICONS = {
   critical: XCircle,
-  warning:  AlertTriangle,
-  info:     CheckCircle2,
+  warning: AlertTriangle,
+  info: CheckCircle2,
 };
 
 export function AlertPanel({
@@ -27,6 +30,7 @@ export function AlertPanel({
   equipmentId,
   onAcknowledge,
   onResolve,
+  pendingAlertId,
   maxItems,
   showActions = true,
   className,
@@ -35,122 +39,133 @@ export function AlertPanel({
 
   if (displayed.length === 0) {
     return (
-      <div
-        className={clsx(
-          'bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-6 text-center',
-          className
-        )}
-      >
-        <CheckCircle2 size={24} className="text-emerald-600 dark:text-emerald-400 mx-auto mb-2" />
-        <p className="text-xs font-medium text-slate-800 dark:text-zinc-200">No active alerts</p>
-        <p className="text-xs text-slate-500 dark:text-zinc-500 mt-0.5">
-          All monitored telemetry channels are within threshold limits.
+      <Card className={cn('p-6 text-center', className)}>
+        <CheckCircle2
+          size={22}
+          className="mx-auto mb-2 text-[var(--status-healthy-text)]"
+          aria-hidden="true"
+        />
+        <p className="text-[13px] font-medium text-[var(--text-primary)]">No active alerts</p>
+        <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+          No active alert records are currently open for this equipment.
         </p>
-      </div>
+      </Card>
     );
   }
 
   return (
-    <div className={clsx('space-y-2.5', className)}>
+    <div className={cn('space-y-2.5', className)}>
       {displayed.map((alert) => {
         const Icon = SEVERITY_ICONS[alert.severity] ?? AlertTriangle;
+        const isBusy = pendingAlertId === alert.id;
         return (
-          <div
+          <Card
             key={alert.id}
-            className={clsx(
-              'bg-white dark:bg-[#11141a] rounded-lg border border-slate-200 dark:border-zinc-800 border-l-2 p-4 transition-colors',
+            className={cn(
+              'p-4 border-l-2 transition-colors',
               alert.severity === 'critical'
-                ? 'border-l-red-500'
+                ? 'border-l-[var(--status-critical-text)]'
                 : alert.severity === 'warning'
-                ? 'border-l-amber-500'
-                : 'border-l-blue-500',
-              alert.status !== 'active' && 'opacity-60'
+                ? 'border-l-[var(--status-warning-text)]'
+                : 'border-l-[var(--text-secondary)]',
+              alert.status !== 'active' && 'opacity-70',
             )}
           >
-            <div className="flex items-start gap-3">
+            <div className="flex flex-wrap items-start gap-3">
               <Icon
                 size={16}
-                className={clsx(
+                className={cn(
                   'flex-shrink-0 mt-0.5',
                   alert.severity === 'critical'
-                    ? 'text-red-600 dark:text-red-400'
+                    ? 'text-[var(--status-critical-text)]'
                     : alert.severity === 'warning'
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-blue-600 dark:text-blue-400'
+                    ? 'text-[var(--status-warning-text)]'
+                    : 'text-[var(--text-secondary)]',
                 )}
                 aria-hidden="true"
               />
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2 mb-1">
-                  <span className="text-xs font-mono text-slate-500 dark:text-zinc-500">
+                  <span className="text-[12px] font-mono text-[var(--text-secondary)]">
                     {alert.id}
                   </span>
-                  <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  <span className="text-[14px] font-medium text-[var(--text-primary)]">
                     {alert.title}
                   </span>
                   <StatusBadge status={alert.severity} size="sm" />
                   {alert.status !== 'active' && (
-                    <span className="text-[11px] text-slate-600 dark:text-zinc-400 bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded capitalize">
+                    <span className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border-default)] px-1.5 py-0.5 rounded-[4px] capitalize">
                       {alert.status}
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed mb-2">
+
+                <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed mb-2">
                   {alert.message}
                 </p>
-                <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-500 dark:text-zinc-500">
+
+                <div className="flex flex-wrap items-center gap-3 text-[12px] font-mono text-[var(--text-secondary)]">
                   <span>
                     Triggered:{' '}
-                    <span className="text-slate-700 dark:text-zinc-300">
-                      {getRelativeTime(alert.triggeredAt)}
+                    <span className="text-[var(--text-primary)]">
+                      {alert.triggeredAt
+                        ? formatRelativeAge(Date.parse(alert.triggeredAt)) || alert.triggeredAt
+                        : '—'}
                     </span>
                   </span>
                   {alert.parameterKey && (
                     <span>
                       {alert.parameterKey}:{' '}
-                      <span className="text-slate-800 dark:text-zinc-200 font-medium">
-                        {alert.parameterValue?.toFixed(2)}
-                      </span>{' '}
-                      (limit{' '}
-                      <span className="text-amber-700 dark:text-amber-400">{alert.threshold}</span>)
+                      <span className="text-[var(--text-primary)] font-medium">
+                        {typeof alert.parameterValue === 'number' && Number.isFinite(alert.parameterValue)
+                          ? alert.parameterValue.toFixed(2)
+                          : '—'}
+                      </span>
+                      {typeof alert.threshold === 'number' && Number.isFinite(alert.threshold)
+                        ? ` (limit ${alert.threshold})`
+                        : ''}
                     </span>
                   )}
                   {!equipmentId && (
                     <Link
-                      to={`/equipment/${alert.equipmentId}`}
-                      className="inline-flex items-center gap-0.5 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                      to={`/equipment/${encodeURIComponent(alert.equipmentId)}`}
+                      className="inline-flex items-center gap-0.5 text-[var(--text-primary)] hover:underline"
                     >
                       {alert.equipmentName}
-                      <ChevronRight size={11} />
+                      <ChevronRight size={12} aria-hidden="true" />
                     </Link>
                   )}
                 </div>
               </div>
 
               {showActions && alert.status === 'active' && (
-                <div className="flex items-center gap-1.5 flex-shrink-0">
+                <div className="flex items-center gap-2 flex-shrink-0">
                   {onAcknowledge && (
-                    <button
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={isBusy}
                       onClick={() => onAcknowledge(alert.id)}
-                      className="text-xs font-medium px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-[#161a22] dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 rounded transition-colors cursor-pointer"
                       aria-label={`Acknowledge alert: ${alert.title}`}
                     >
-                      Acknowledge
-                    </button>
+                      {isBusy ? 'Saving…' : 'Acknowledge'}
+                    </Button>
                   )}
                   {onResolve && (
-                    <button
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={isBusy}
                       onClick={() => onResolve(alert.id)}
-                      className="text-xs font-medium px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/25 rounded transition-colors cursor-pointer"
                       aria-label={`Resolve alert: ${alert.title}`}
                     >
-                      Resolve
-                    </button>
+                      {isBusy ? 'Saving…' : 'Resolve'}
+                    </Button>
                   )}
                 </div>
               )}
             </div>
-          </div>
+          </Card>
         );
       })}
     </div>

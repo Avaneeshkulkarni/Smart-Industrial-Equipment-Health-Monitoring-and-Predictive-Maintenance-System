@@ -1,39 +1,187 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
-   PredictX — Precision Industrial Telemetry Design System (Light & Dark)
+   PredictX V4.1 — Design System Tokens, Typography & Theme Surfaces
+   Based on shadcn/ui dashboard-01 neutral system (Light, Dark & System)
    ============================================================================ */
 
+@theme {
+  --font-sans: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 :root {
-  --bg-canvas: #f4f5f7;
-  --bg-surface: #ffffff;
-  --bg-elevated: #f8fafc;
-  --border-default: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --text-primary: #0f172a;
-  --scroll-track: #f1f5f9;
-  --scroll-thumb: #cbd5e1;
-  --scroll-thumb-hover: #94a3b8;
-  --chart-grid: #e2e8f0;
-  --chart-legend: #475569;
   color-scheme: light;
+
+  /* Typography */
+  --font-sans: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Neutral Surfaces (Light Mode V4.1) */
+  --bg-workspace: #ffffff;
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #fafafa;
+  --bg-card: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-card-subtle: #f6f6f6;
+  --bg-hover: #f5f5f5;
+  --bg-elevated: #f5f5f5;
+  --bg-selected: #f0f0f0;
+  --bg-inset: #f5f5f5;
+
+  /* Text Hierarchy (WCAG 2.2 AA verified >= 4.5:1 across #FFFFFF and #F5F5F5/#F0F0F0) */
+  --text-primary: #171717;
+  --text-secondary: #666666;
+  --text-secondary-strong: #525252;
+  --text-muted: #666666;
+
+  /* Borders & Interactive Controls
+     #858585 meets >= 3.24:1 contrast across #FFFFFF, #FAFAFA, #F5F5F5, and #F0F0F0 */
+  --border-default: #e5e5e5;
+  --border-subtle: #e5e5e5;
+  --border-input: #858585;
+  --border-interactive: #858585;
+  --border-strong: #737373;
+  --focus-ring: #171717;
+
+  /* Primary & Secondary Actions */
+  --btn-primary-bg: #171717;
+  --btn-primary-fg: #fafafa;
+  --btn-primary-hover: #262626;
+  --btn-secondary-bg: #ffffff;
+  --btn-secondary-fg: #171717;
+  --btn-secondary-hover: #f5f5f5;
+
+  /* Status Indicators (with text/icon pairing — never color-only) */
+  --status-healthy-text: #166534;
+  --status-healthy-dot: #16a34a;
+  --status-healthy-surface: #f0fdf4;
+  --status-healthy-border: #bbf7d0;
+
+  --status-warning-text: #92400e;
+  --status-warning-dot: #d97706;
+  --status-warning-surface: #fffbeb;
+  --status-warning-border: #fde68a;
+
+  --status-critical-text: #991b1b;
+  --status-critical-dot: #dc2626;
+  --status-critical-surface: #fef2f2;
+  --status-critical-border: #fecaca;
+
+  --status-offline-text: #525252;
+  --status-offline-dot: #737373;
+  --status-offline-surface: #f5f5f5;
+  --status-offline-border: #e5e5e5;
+
+  /* Chart Series Tokens (Light Mode V4.1) */
+  --chart-vibration: #2563eb;
+  --chart-temperature: #7c3aed;
+  --chart-current: #0f766e;
+  --chart-speed: #475569;
+  --chart-pressure: #0284c7;
+  --chart-power: #4f46e5;
+  --chart-warning: #a16207;
+  --chart-critical: #b91c1c;
+  --chart-grid: #e5e5e5;
+  --chart-axis: #858585;
+  --chart-tick: #525252;
+  --chart-legend: #525252;
+  --chart-area-top-opacity: 0.16;
+  --chart-area-bottom-opacity: 0.01;
+
+  /* Scrollbars */
+  --scroll-track: #fafafa;
+  --scroll-thumb: #d4d4d4;
+  --scroll-thumb-hover: #a3a3a3;
+
+  /* Shell & Geometry */
+  --sidebar-width: 288px;
+  --header-height: 48px;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-nav: 6px;
 }
 
 .dark {
-  --bg-canvas: #0b0d11;
-  --bg-surface: #11141a;
-  --bg-elevated: #161a22;
-  --border-default: #232732;
-  --border-strong: #2f3544;
-  --text-primary: #e4e4e7;
-  --scroll-track: #0b0d11;
-  --scroll-thumb: #272b36;
-  --scroll-thumb-hover: #3a4050;
-  --chart-grid: #1e222c;
-  --chart-legend: #a1a1aa;
   color-scheme: dark;
+
+  /* Neutral Surfaces (Dark Mode V4.1) */
+  --bg-workspace: #0a0a0a;
+  --bg-canvas: #0a0a0a;
+  --bg-sidebar: #171717;
+  --bg-card: #171717;
+  --bg-surface: #171717;
+  --bg-card-subtle: #171717;
+  --bg-hover: #262626;
+  --bg-elevated: #262626;
+  --bg-selected: #262626;
+  --bg-inset: #0a0a0a;
+
+  /* Text Hierarchy (WCAG 2.2 AA verified >= 4.5:1) */
+  --text-primary: #fafafa;
+  --text-secondary: #a3a3a3;
+  --text-secondary-strong: #d4d4d4;
+  --text-muted: #a3a3a3;
+
+  /* Borders & Interactive Controls
+     #737373 meets >= 3.19:1 contrast across #0A0A0A (4.18:1), #171717 (3.78:1), and #262626 (3.19:1) */
+  --border-default: #2e2e2e;
+  --border-subtle: #404040;
+  --border-input: #737373;
+  --border-interactive: #737373;
+  --border-strong: #858585;
+  --focus-ring: #fafafa;
+
+  /* Primary & Secondary Actions */
+  --btn-primary-bg: #e5e5e5;
+  --btn-primary-fg: #171717;
+  --btn-primary-hover: #fafafa;
+  --btn-secondary-bg: #0a0a0a;
+  --btn-secondary-fg: #fafafa;
+  --btn-secondary-hover: #262626;
+
+  /* Status Indicators */
+  --status-healthy-text: #86efac;
+  --status-healthy-dot: #4ade80;
+  --status-healthy-surface: #142c1d;
+  --status-healthy-border: #2e2e2e;
+
+  --status-warning-text: #fcd34d;
+  --status-warning-dot: #fbbf24;
+  --status-warning-surface: #332510;
+  --status-warning-border: #2e2e2e;
+
+  --status-critical-text: #fca5a5;
+  --status-critical-dot: #fca5a5;
+  --status-critical-surface: #401c20;
+  --status-critical-border: #2e2e2e;
+
+  --status-offline-text: #d4d4d8;
+  --status-offline-dot: #a1a1aa;
+  --status-offline-surface: #262626;
+  --status-offline-border: #2e2e2e;
+
+  /* Chart Series Tokens (Dark Mode V4.1) */
+  --chart-vibration: #60a5fa;
+  --chart-temperature: #a78bfa;
+  --chart-current: #2dd4bf;
+  --chart-speed: #cbd5e1;
+  --chart-pressure: #38bdf8;
+  --chart-power: #818cf8;
+  --chart-warning: #fbbf24;
+  --chart-critical: #fca5a5;
+  --chart-grid: #2e2e2e;
+  --chart-axis: #737373;
+  --chart-tick: #a3a3a3;
+  --chart-legend: #a3a3a3;
+  --chart-area-top-opacity: 0.24;
+  --chart-area-bottom-opacity: 0.02;
+
+  /* Scrollbars */
+  --scroll-track: #0a0a0a;
+  --scroll-thumb: #2e2e2e;
+  --scroll-thumb-hover: #404040;
 }
 
 *, *::before, *::after {
@@ -42,12 +190,15 @@
 
 html {
   font-size: 16px;
+  font-family: var(--font-sans);
   scroll-behavior: smooth;
 }
 
 body {
-  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  background-color: var(--bg-canvas);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.43;
+  background-color: var(--bg-workspace);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -57,22 +208,13 @@ body {
   transition: background-color 150ms ease, color 150ms ease;
 }
 
-code, pre, .font-mono, .tabular-nums {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+code, pre, .font-mono {
+  font-family: var(--font-mono);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
-}
-
-.industrial-grid-bg {
-  background-color: var(--bg-canvas);
-}
-
-.industrial-card {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-default);
-}
-
-.industrial-card:hover {
-  border-color: var(--border-strong);
 }
 
 /* Custom Scrollbar */
@@ -93,14 +235,26 @@ code, pre, .font-mono, .tabular-nums {
 
 /* Accessibility Focus */
 :focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: 4px;
 }
 
+/* Reduced Motion Support (WCAG 2.2 AA) */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 /* Recharts Styling */
 .recharts-wrapper {
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: var(--font-sans);
 }
 
 .recharts-cartesian-grid line {
@@ -109,11 +263,11 @@ code, pre, .font-mono, .tabular-nums {
 
 .recharts-default-legend .recharts-legend-item-text {
   color: var(--chart-legend) !important;
-  font-size: 11px !important;
+  font-size: 12px !important;
 }
 
 /* Selection */
 ::selection {
-  background: rgba(59, 130, 246, 0.25);
+  background: rgba(115, 115, 115, 0.25);
   color: inherit;
 }

@@ -1,311 +1,497 @@
-import React, { useState, useEffect } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import React, { useState, useSyncExternalStore } from 'react';
+import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Activity,
   LayoutDashboard,
   Cpu,
-  Upload,
-  ChevronLeft,
-  ChevronRight,
-  Menu,
-  LogOut,
-  ChevronDown,
-  Activity,
+  Mail,
+  PanelLeft,
   Sun,
   Moon,
-  Mail,
+  Monitor,
+  LogOut,
+  FileSpreadsheet,
+  WifiOff,
+  Radio,
 } from 'lucide-react';
-import { useAppStore } from '../store/appStore';
-import { clsx } from 'clsx';
+import { useAppStore, type ThemePreference } from '../store/appStore';
+import { fetchApiHealth } from '../services/healthApi';
+import { cn } from '../components/ui/cn';
+import { Separator } from '../components/ui/Separator';
+import {
+  Dialog,
+  DialogDrawerContent,
+  DialogTitle,
+  DialogDescription,
+} from '../components/ui/Dialog';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from '../components/ui/DropdownMenu';
 
 const NAV_ITEMS = [
-  { to: '/dashboard',      icon: LayoutDashboard, label: 'Overview' },
-  { to: '/equipment',      icon: Cpu,             label: 'Equipment Fleet' },
-  { to: '/upload-dataset', icon: Upload,          label: 'Batch CSV Analysis' },
-  { to: '/alert-settings', icon: Mail,            label: 'Email Alerts' },
+  { to: '/dashboard', icon: LayoutDashboard, label: 'Overview', end: true },
+  { to: '/equipment', icon: Cpu, label: 'Equipment', end: false },
+  { to: '/alert-settings', icon: Mail, label: 'Email alerts', end: true },
 ];
 
-const PAGE_TITLES: Record<string, string> = {
-  '/dashboard': 'Plant Overview',
-  '/equipment': 'Equipment Fleet',
-  '/upload-dataset': 'Batch CSV Analysis',
-  '/alert-settings': 'Email Alert Settings',
+const ROLE_LABELS: Record<string, string> = {
+  'plant-manager': 'Plant Manager',
+  maintenance: 'Maintenance',
+  operator: 'Operator',
+  admin: 'Administrator',
 };
+
+const APPEARANCE_OPTIONS: { value: ThemePreference; label: string; icon: React.ElementType }[] = [
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+  { value: 'system', label: 'System', icon: Monitor },
+];
+
+interface StoredSessionUser {
+  displayName: string;
+  secondaryText: string;
+  initials: string;
+}
+
+function getStoredSessionUser(): StoredSessionUser {
+  try {
+    const raw = localStorage.getItem('predictx_auth');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { name?: unknown; email?: unknown; role?: unknown };
+      const name = typeof parsed.name === 'string' ? parsed.name.trim() : '';
+      const email = typeof parsed.email === 'string' ? parsed.email.trim() : '';
+      const role = typeof parsed.role === 'string' ? parsed.role.trim() : '';
+
+      const displayName = name || email || 'Signed-in session';
+      const secondaryText = (role && (ROLE_LABELS[role] ?? role)) || (name && email ? email : 'Authenticated');
+      const sourceForInitials = name || email;
+      const initials = sourceForInitials
+        ? sourceForInitials
+            .split(/[\s@._-]+/)
+            .filter(Boolean)
+            .slice(0, 2)
+            .map((part) => part[0])
+            .join('')
+            .toUpperCase()
+        : 'PX';
+
+      return { displayName, secondaryText, initials: initials || 'PX' };
+    }
+  } catch {
+    // Ignore malformed session storage
+  }
+  return {
+    displayName: 'Signed-in session',
+    secondaryText: 'Local session',
+    initials: 'PX',
+  };
+}
+
+function resolvePageTitle(pathname: string): string {
+  if (pathname.startsWith('/dashboard')) return 'Overview';
+  if (/^\/equipment\/[^/]+\/simulation/.test(pathname)) return 'Simulation';
+  if (/^\/equipment\/[^/]+/.test(pathname)) return 'Machine details';
+  if (pathname.startsWith('/equipment')) return 'Equipment';
+  if (pathname.startsWith('/upload-dataset')) return 'Dataset analysis';
+  if (pathname.startsWith('/alert-settings')) return 'Email alerts';
+  return 'PredictX';
+}
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
 }
 
-function getStoredUser(): { name: string; role: string; email: string } {
-  try {
-    const raw = localStorage.getItem('predictx_auth');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        name: parsed.name || 'Alex Morgan',
-        role: parsed.role || 'plant-manager',
-        email: parsed.email || 'manager@predictx.io',
-      };
-    }
-  } catch {
-    // Ignore malformed storage
-  }
-  return { name: 'Alex Morgan', role: 'plant-manager', email: 'manager@predictx.io' };
-}
-
-const ROLE_LABELS: Record<string, string> = {
-  'plant-manager': 'Plant Manager',
-  'maintenance': 'Maintenance',
-  'operator': 'Operator',
-  'admin': 'Administrator',
-};
-
 export function DashboardLayout({ children }: DashboardLayoutProps): React.ReactElement {
-  const { sidebarOpen, toggleSidebar, setSidebarOpen, theme, toggleTheme } = useAppStore();
+  const { sidebarOpen, toggleSidebar, themePreference, setThemePreference } = useAppStore();
   const navigate = useNavigate();
   const location = useLocation();
-  const [currentTime, setCurrentTime] = useState<string>('');
+  const [mobileMenuPath, setMobileMenuPath] = useState<string | null>(null);
+  const mobileMenuOpen = mobileMenuPath === location.pathname;
+  const setMobileMenuOpen = (open: boolean) =>
+    setMobileMenuPath(open ? location.pathname : null);
 
-  useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      setCurrentTime(
-        now.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      );
-    };
-    updateTime();
-    const timer = setInterval(updateTime, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 768px)');
-    if (mq.matches) setSidebarOpen(false);
-  }, [setSidebarOpen]);
-
-  const pageTitle =
-    Object.entries(PAGE_TITLES).find(([path]) => location.pathname.startsWith(path))?.[1] ?? 'PredictX';
-
-  const user = getStoredUser();
-  const initials = user.name
-    .split(' ')
-    .map((p) => p[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const pageTitle = resolvePageTitle(location.pathname);
+  const user = getStoredSessionUser();
 
   function handleLogout() {
-    localStorage.removeItem('predictx_auth');
+    try {
+      localStorage.removeItem('predictx_auth');
+    } catch {
+      // Ignore storage access restrictions
+    }
     navigate('/login');
   }
 
   return (
-    <div className="flex h-screen bg-[#f4f5f7] dark:bg-[#0b0d11] text-slate-900 dark:text-zinc-100 overflow-hidden">
-      {/* Sidebar */}
-      <aside
-        className={clsx(
-          'flex flex-col bg-white dark:bg-[#0e1117] border-r border-slate-200 dark:border-zinc-800/90 transition-all duration-200 flex-shrink-0 z-30',
-          sidebarOpen ? 'w-56' : 'w-14'
-        )}
-        aria-label="Main navigation"
+    <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-sidebar)] text-[var(--text-primary)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-[8px] focus:bg-[var(--btn-primary-bg)] focus:px-3 focus:py-2 focus:text-[13px] focus:font-medium focus:text-[var(--btn-primary-fg)]"
       >
-        {/* Brand */}
-        <div className="h-14 flex items-center px-3.5 border-b border-slate-200 dark:border-zinc-800/90 gap-2.5 overflow-hidden">
-          <div className="flex-shrink-0 w-7 h-7 rounded-md bg-blue-600 flex items-center justify-center">
-            <Activity size={15} className="text-white" aria-hidden="true" />
-          </div>
-          {sidebarOpen && (
-            <div className="min-w-0 flex items-baseline gap-1.5">
-              <span className="font-semibold text-slate-900 dark:text-zinc-100 text-sm tracking-tight">
-                PredictX
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-500 font-medium">IIoT</span>
-            </div>
-          )}
-        </div>
-
-        {/* Navigation */}
-        <nav className="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto overflow-x-hidden" role="navigation">
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                clsx(
-                  'flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] font-medium transition-colors relative',
-                  isActive
-                    ? 'bg-slate-100 text-slate-900 dark:bg-zinc-800/80 dark:text-zinc-100'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 dark:text-zinc-400 dark:hover:text-zinc-200 dark:hover:bg-zinc-800/40'
-                )
-              }
-              aria-label={item.label}
-              title={!sidebarOpen ? item.label : undefined}
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 bg-blue-600 dark:bg-blue-500 rounded-r" />
-                  )}
-                  <item.icon
-                    size={16}
-                    className={clsx(
-                      'flex-shrink-0',
-                      isActive
-                        ? 'text-blue-600 dark:text-blue-400'
-                        : 'text-slate-500 dark:text-zinc-400'
-                    )}
-                    aria-hidden="true"
-                  />
-                  {sidebarOpen && <span className="truncate">{item.label}</span>}
-                </>
-              )}
-            </NavLink>
-          ))}
-        </nav>
-
-        {/* User & Collapse */}
-        <div className="border-t border-slate-200 dark:border-zinc-800/90 p-2 space-y-1">
-          {sidebarOpen ? (
-            <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-md bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 flex items-center justify-center text-[11px] font-semibold text-slate-700 dark:text-zinc-300 flex-shrink-0">
-                  {initials}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-slate-800 dark:text-zinc-200 truncate">
-                    {user.name}
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-500 truncate">
-                    {ROLE_LABELS[user.role] ?? user.role}
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={handleLogout}
-                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 rounded transition-colors cursor-pointer"
-                aria-label="Sign out"
-                title="Sign out"
-              >
-                <LogOut size={14} aria-hidden="true" />
-              </button>
-            </div>
-          ) : (
-            <button
-              onClick={handleLogout}
-              className="flex items-center justify-center w-full h-9 text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-zinc-400 dark:hover:text-zinc-200 dark:hover:bg-zinc-800/60 rounded-md transition-colors cursor-pointer"
-              aria-label="Sign out"
-              title="Sign out"
-            >
-              <LogOut size={15} aria-hidden="true" />
-            </button>
-          )}
-
-          <button
-            onClick={toggleSidebar}
-            className="flex items-center justify-center w-full h-8 text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-zinc-800/50 rounded-md transition-colors cursor-pointer"
-            aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-          >
-            {sidebarOpen ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
-          </button>
-        </div>
+        Skip to main content
+      </a>
+      {/* Desktop Sidebar (288px expanded / 64px collapsed) */}
+      <aside
+        aria-label="Main navigation"
+        className={cn(
+          'hidden md:flex shrink-0 flex-col bg-[var(--bg-sidebar)] transition-[width] duration-200 overflow-hidden',
+          sidebarOpen ? 'w-[288px] p-4' : 'w-[64px] px-2 py-4'
+        )}
+      >
+        <SidebarInner
+          collapsed={!sidebarOpen}
+          currentPath={location.pathname}
+          themePreference={themePreference}
+          onSelectTheme={setThemePreference}
+          user={user}
+          onLogout={handleLogout}
+        />
       </aside>
 
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Top Bar */}
-        <header className="h-14 bg-white dark:bg-[#0e1117] border-b border-slate-200 dark:border-zinc-800/90 flex items-center px-4 md:px-6 gap-4 flex-shrink-0 justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              onClick={toggleSidebar}
-              className="md:hidden p-1.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
-              aria-label="Toggle sidebar"
-            >
-              <Menu size={16} />
-            </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-400 dark:text-zinc-500 hidden sm:inline">PredictX</span>
-              <span className="text-slate-300 dark:text-zinc-700 hidden sm:inline">/</span>
-              <h1 className="font-semibold text-slate-900 dark:text-zinc-100 truncate">
+      {/* Mobile Navigation Drawer (< 768px) */}
+      <Dialog open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <DialogDrawerContent aria-label="Mobile navigation">
+          <DialogTitle className="sr-only">PredictX Navigation</DialogTitle>
+          <DialogDescription className="sr-only">
+            Primary workspace navigation, appearance settings, and session sign out.
+          </DialogDescription>
+          <SidebarInner
+            collapsed={false}
+            isMobile
+            currentPath={location.pathname}
+            themePreference={themePreference}
+            onSelectTheme={setThemePreference}
+            user={user}
+            onLogout={handleLogout}
+            onNavigate={() => setMobileMenuOpen(false)}
+          />
+        </DialogDrawerContent>
+      </Dialog>
+
+      {/* Rounded Inset Workspace (8px outer spacing on desktop) */}
+      <div className="flex flex-1 min-w-0 flex-col md:py-2 md:pr-2">
+        <div className="flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-[var(--bg-workspace)] md:rounded-[12px] md:border md:border-[var(--border-default)]">
+          {/* Compact 48px SiteHeader */}
+          <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-default)] px-4">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                className="hidden md:inline-flex h-8 w-8 items-center justify-center rounded-[6px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                aria-expanded={sidebarOpen}
+              >
+                <PanelLeft size={18} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="inline-flex md:hidden h-11 w-11 -ml-2 items-center justify-center rounded-[8px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                aria-label="Open navigation menu"
+                aria-expanded={mobileMenuOpen}
+              >
+                <PanelLeft size={18} aria-hidden="true" />
+              </button>
+
+              <Separator orientation="vertical" className="mx-0.5" />
+
+              <h1 className="truncate text-[16px] font-medium leading-6 text-[var(--text-primary)]">
                 {pageTitle}
               </h1>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2.5">
-            <div
-              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-50 dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-400"
-              title="Telemetry polling interval"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              <span>Telemetry live</span>
-              <span className="text-slate-300 dark:text-zinc-600">·</span>
-              <span className="font-mono text-slate-800 dark:text-zinc-300">2.5s</span>
-            </div>
+            <ProvenanceStatus />
+          </header>
 
-            <div className="hidden md:flex items-center px-2.5 py-1 rounded-md bg-slate-50 dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 text-xs font-mono text-slate-700 dark:text-zinc-300 tabular-nums">
-              {currentTime}
-            </div>
-
-            <PlantSelector />
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 dark:bg-[#11141a] dark:hover:bg-zinc-800 border border-slate-200 dark:border-zinc-800 text-xs font-medium text-slate-700 dark:text-zinc-300 transition-colors cursor-pointer"
-              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            >
-              {theme === 'dark' ? (
-                <>
-                  <Sun size={14} className="text-amber-400" aria-hidden="true" />
-                  <span className="hidden lg:inline">Light</span>
-                </>
-              ) : (
-                <>
-                  <Moon size={14} className="text-slate-600" aria-hidden="true" />
-                  <span className="hidden lg:inline">Dark</span>
-                </>
-              )}
-            </button>
-          </div>
-        </header>
-
-        {/* Scrollable Viewport */}
-        <main className="flex-1 overflow-y-auto bg-[#f4f5f7] dark:bg-[#0b0d11]">
-          <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-6">{children}</div>
-        </main>
+          {/* Scrollable Main Content (container-named for responsive zoom/card grids) */}
+          <main id="main-content" tabIndex={-1} className="@container/workspace flex-1 overflow-y-auto focus:outline-none">
+            <div className="p-4 sm:p-6 space-y-6">{children}</div>
+          </main>
+        </div>
       </div>
     </div>
   );
 }
 
-function PlantSelector() {
-  const { selectedPlant, setSelectedPlant } = useAppStore();
+interface SidebarInnerProps {
+  collapsed: boolean;
+  isMobile?: boolean;
+  currentPath: string;
+  themePreference: ThemePreference;
+  onSelectTheme: (pref: ThemePreference) => void;
+  user: StoredSessionUser;
+  onLogout: () => void;
+  onNavigate?: () => void;
+}
 
-  const plants = [
-    { id: 'plant-1', name: 'Alpha Facility · Detroit' },
-    { id: 'plant-2', name: 'Beta Facility · Cleveland' },
-  ];
+function SidebarInner({
+  collapsed,
+  isMobile = false,
+  currentPath,
+  themePreference,
+  onSelectTheme,
+  user,
+  onLogout,
+  onNavigate,
+}: SidebarInnerProps): React.ReactElement {
+  const isDatasetActive = currentPath.startsWith('/upload-dataset');
+  const ActiveThemeIcon =
+    APPEARANCE_OPTIONS.find((opt) => opt.value === themePreference)?.icon ?? Monitor;
+  const activeThemeLabel =
+    APPEARANCE_OPTIONS.find((opt) => opt.value === themePreference)?.label ?? 'System';
 
   return (
-    <div className="relative">
-      <select
-        id="plant-selector"
-        value={selectedPlant}
-        onChange={(e) => setSelectedPlant(e.target.value)}
-        className="appearance-none bg-slate-50 dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 text-xs font-medium rounded-md pl-3 pr-7 py-1.5 focus:outline-none focus:border-blue-500 cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
-        aria-label="Select production facility"
+    <div className="flex h-full flex-col gap-1">
+      {/* Brand */}
+      <div
+        className={cn(
+          'flex h-10 shrink-0 items-center overflow-hidden',
+          collapsed ? 'justify-center px-1' : 'gap-2.5 px-2'
+        )}
       >
-        {plants.map((p) => (
-          <option key={p.id} value={p.id} className="bg-white dark:bg-[#11141a]">
-            {p.name}
-          </option>
+        <Activity
+          size={20}
+          className="shrink-0 text-[var(--text-primary)]"
+          aria-hidden="true"
+        />
+        {!collapsed && (
+          <span className="truncate text-[16px] font-semibold leading-6 tracking-tight text-[var(--text-primary)]">
+            PredictX
+          </span>
+        )}
+      </div>
+
+      {/* Prominent Analyse Dataset Action */}
+      <div className="pt-2.5 pb-1.5">
+        <Link
+          to="/upload-dataset"
+          onClick={onNavigate}
+          aria-label="Analyse dataset"
+          aria-current={isDatasetActive ? 'page' : undefined}
+          title={collapsed ? 'Analyse dataset' : undefined}
+          className={cn(
+            'flex items-center justify-center gap-2 rounded-[8px] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-fg)] hover:bg-[var(--btn-primary-hover)] text-[14px] font-medium transition-colors',
+            isMobile ? 'h-11 px-3 w-full' : collapsed ? 'h-9 w-10 mx-auto px-0' : 'h-9 w-full px-3',
+            isDatasetActive &&
+              'ring-2 ring-[var(--focus-ring)] ring-offset-2 ring-offset-[var(--bg-sidebar)]'
+          )}
+        >
+          {collapsed ? (
+            <FileSpreadsheet size={16} aria-hidden="true" />
+          ) : (
+            <span className="truncate">Analyse dataset</span>
+          )}
+        </Link>
+      </div>
+
+      {/* Primary Navigation */}
+      <nav aria-label="Workspace sections" className="flex-1 space-y-1 overflow-y-auto">
+        {NAV_ITEMS.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end}
+            onClick={onNavigate}
+            aria-label={item.label}
+            title={collapsed ? item.label : undefined}
+            className={({ isActive }) =>
+              cn(
+                'flex items-center rounded-[6px] text-[14px] leading-5 transition-colors',
+                isMobile ? 'h-11 px-2.5 gap-2.5' : collapsed ? 'h-9 w-10 mx-auto justify-center' : 'h-8 px-2 gap-2',
+                isActive
+                  ? 'bg-[var(--bg-selected)] text-[var(--text-primary)] font-medium'
+                  : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)] font-normal'
+              )
+            }
+          >
+            <item.icon size={16} className="shrink-0" aria-hidden="true" />
+            {!collapsed && <span className="truncate">{item.label}</span>}
+          </NavLink>
         ))}
-      </select>
-      <ChevronDown
-        size={13}
-        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500 pointer-events-none"
-        aria-hidden="true"
-      />
+      </nav>
+
+      {/* Sidebar Footer: Appearance & Account */}
+      <div className="mt-auto flex flex-col gap-1 pt-3 border-t border-[var(--border-default)]">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={`Appearance (${activeThemeLabel})`}
+              title={collapsed ? `Appearance: ${activeThemeLabel}` : undefined}
+              className={cn(
+                'flex items-center rounded-[6px] text-[14px] leading-5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer',
+                isMobile
+                  ? 'h-11 px-2.5 gap-2.5 w-full justify-between'
+                  : collapsed
+                  ? 'h-9 w-10 mx-auto justify-center'
+                  : 'h-8 px-2 gap-2 w-full justify-between'
+              )}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <ActiveThemeIcon size={16} className="shrink-0" aria-hidden="true" />
+                {!collapsed && <span className="truncate">Appearance</span>}
+              </span>
+              {!collapsed && (
+                <span className="text-[12px] text-[var(--text-secondary)] shrink-0">
+                  {activeThemeLabel}
+                </span>
+              )}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align={collapsed ? 'center' : 'start'} side="top">
+            <DropdownMenuLabel>Theme appearance</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuRadioGroup
+              value={themePreference}
+              onValueChange={(value) => onSelectTheme(value as ThemePreference)}
+            >
+              {APPEARANCE_OPTIONS.map((option) => (
+                <DropdownMenuRadioItem key={option.value} value={option.value}>
+                  <option.icon size={14} className="shrink-0" aria-hidden="true" />
+                  <span>{option.label}</span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label="Sign out"
+            title="Sign out"
+            className="mx-auto flex h-9 w-10 items-center justify-center rounded-[6px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          >
+            <LogOut size={16} aria-hidden="true" />
+          </button>
+        ) : (
+          <div
+            className={cn(
+              'flex items-center justify-between gap-2 rounded-[6px] px-2',
+              isMobile ? 'min-h-[48px] py-1.5' : 'h-12 py-1.5'
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div
+                aria-hidden="true"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-selected)] text-[12px] font-medium text-[var(--text-primary)]"
+              >
+                {user.initials}
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-[14px] font-medium leading-5 text-[var(--text-primary)]">
+                  {user.displayName}
+                </p>
+                <p className="truncate text-[12px] leading-4 text-[var(--text-secondary)]">
+                  {user.secondaryText}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Sign out"
+              title="Sign out"
+              className={cn(
+                'inline-flex shrink-0 items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer',
+                isMobile ? 'h-11 w-11' : 'h-8 w-8'
+              )}
+            >
+              <LogOut size={15} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ProvenanceStatus(): React.ReactElement {
+  const queryClient = useQueryClient();
+
+  const {
+    data: healthData,
+    isLoading: healthLoading,
+    isError: healthError,
+    isStale: healthStale,
+  } = useQuery({
+    queryKey: ['apiHealth'],
+    queryFn: ({ signal }) => fetchApiHealth(signal),
+    staleTime: 30_000,
+    retry: 0,
+  });
+
+  const queryStateSummary = useSyncExternalStore(
+    (onStoreChange) => queryClient.getQueryCache().subscribe(onStoreChange),
+    () => {
+      const queries = queryClient.getQueryCache().getAll();
+      const hasDataError = queries.some(
+        (q) => q.queryKey[0] !== 'apiHealth' && q.state.status === 'error'
+      );
+      const hasFreshData = queries.some(
+        (q) => q.queryKey[0] !== 'apiHealth' && q.state.status === 'success' && !q.isStale()
+      );
+      return `${hasDataError ? '1' : '0'}:${hasFreshData ? '1' : '0'}`;
+    }
+  );
+  const [hasDataErrorFlag, hasFreshDataFlag] = queryStateSummary.split(':');
+  const hasDataQueryError = hasDataErrorFlag === '1';
+  const hasFreshData = hasFreshDataFlag === '1';
+
+  if (healthError || hasDataQueryError) {
+    return (
+      <div
+        role="status"
+        className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--status-warning-text)] whitespace-nowrap"
+        title="Backend API is unreachable; telemetry freshness and physical machine connectivity cannot be verified."
+      >
+        <WifiOff size={13} className="shrink-0" aria-hidden="true" />
+        <span className="truncate">API unreachable · connectivity unverified</span>
+      </div>
+    );
+  }
+
+  if (healthLoading) {
+    return (
+      <div
+        role="status"
+        className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--text-secondary)] whitespace-nowrap"
+      >
+        <span className="truncate">Checking API availability…</span>
+      </div>
+    );
+  }
+
+  const isApiHealthy = healthData?.status === 'ok';
+  const isAvailabilityStale = healthStale && !hasFreshData;
+
+  return (
+    <div
+      role="status"
+      className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--text-secondary)] whitespace-nowrap"
+      title={
+        isAvailabilityStale
+          ? 'API availability check is stale; physical machine link and telemetry provenance are not verified by /api/health.'
+          : 'API reachable; physical machine link and telemetry provenance are not verified by /api/health.'
+      }
+    >
+      <Radio size={13} className="shrink-0" aria-hidden="true" />
+      <span className="truncate">
+        {isApiHealthy
+          ? isAvailabilityStale
+            ? 'API status stale · link unverified'
+            : 'API connected · link unverified'
+          : 'API unverified · link unverified'}
+      </span>
     </div>
   );
 }

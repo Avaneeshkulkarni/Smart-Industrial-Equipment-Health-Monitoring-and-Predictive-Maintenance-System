@@ -1,6 +1,6 @@
 import type { AnalyticsSummary, EquipmentTypeMetric, HealthDistributionPoint } from '../types';
 
-const API = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api';
+const API = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api').replace(/\/+$/, '');
 
 interface AnalyticsResponse {
   summary: AnalyticsSummary;
@@ -8,18 +8,27 @@ interface AnalyticsResponse {
   healthDistribution: HealthDistributionPoint[];
 }
 
-let _cachedAnalytics: AnalyticsResponse | null = null;
+let _inFlightAnalytics: Promise<AnalyticsResponse> | null = null;
 
-async function fetchAnalyticsPayload(): Promise<AnalyticsResponse> {
-  if (_cachedAnalytics) return _cachedAnalytics;
-  const res = await fetch(`${API}/analytics`);
-  if (!res.ok) throw new Error(`Failed to fetch analytics: ${res.status}`);
-  _cachedAnalytics = await res.json();
+async function fetchAnalyticsPayload(signal?: AbortSignal): Promise<AnalyticsResponse> {
+  if (_inFlightAnalytics && !signal) {
+    return _inFlightAnalytics;
+  }
 
-  // Auto-expire cache after 5s so subsequent calls get fresh data
-  setTimeout(() => { _cachedAnalytics = null; }, 5000);
+  const req = (async () => {
+    const res = await fetch(`${API}/analytics`, { signal });
+    if (!res.ok) throw new Error(`Failed to fetch analytics: ${res.status}`);
+    return (await res.json()) as AnalyticsResponse;
+  })();
 
-  return _cachedAnalytics!;
+  if (!signal) {
+    _inFlightAnalytics = req.finally(() => {
+      _inFlightAnalytics = null;
+    });
+    return _inFlightAnalytics;
+  }
+
+  return req;
 }
 
 export async function fetchAnalyticsSummary(): Promise<AnalyticsSummary> {

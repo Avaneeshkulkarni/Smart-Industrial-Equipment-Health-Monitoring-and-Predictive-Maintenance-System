@@ -4,7 +4,12 @@
 
 // --------------- Equipment ---------------
 
-export type EquipmentType = 'robotic_arm' | 'pump' | 'compressor' | 'cnc_machine';
+export type EquipmentType =
+  | 'robotic_arm'
+  | 'pump'
+  | 'compressor'
+  | 'cnc_machine'
+  | 'electric_motor';
 
 export type EquipmentStatus = 'healthy' | 'warning' | 'critical' | 'offline';
 
@@ -43,13 +48,14 @@ export interface SensorParameter {
   label: string;               // Human-readable: "Temperature", "Vibration"
   unit: string;                // °C, mm/s, A, bar, etc.
   category: ParameterCategory;
-  min: number;
-  max: number;
-  /** PROTOTYPE THRESHOLD — NOT AN ENGINEERING STANDARD. Editable from Settings. */
-  warningThreshold: number;
-  /** PROTOTYPE THRESHOLD — NOT AN ENGINEERING STANDARD. Editable from Settings. */
-  criticalThreshold: number;
+  min?: number;
+  max?: number;
+  /** PROTOTYPE THRESHOLD — NOT AN ENGINEERING STANDARD. Optional when unverified. */
+  warningThreshold?: number;
+  /** PROTOTYPE THRESHOLD — NOT AN ENGINEERING STANDARD. Optional when unverified. */
+  criticalThreshold?: number;
   decimalPlaces?: number;
+  lowIsBad?: boolean;
 }
 
 export interface ParameterThresholds {
@@ -66,7 +72,7 @@ export interface ParameterThresholds {
 export interface SensorReading {
   timestamp: string;           // ISO datetime
   equipmentId: string;
-  values: { [parameterKey: string]: number };
+  values: { [parameterKey: string]: number | null | undefined };
 }
 
 // --------------- Health ---------------

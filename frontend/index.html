@@ -2,9 +2,34 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>PredictX — Industrial Predictive Maintenance</title>
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('predictx_theme');
+          var resolved =
+            pref === 'light' || pref === 'dark'
+              ? pref
+              : pref === 'system' &&
+                typeof window.matchMedia === 'function' &&
+                window.matchMedia('(prefers-color-scheme: light)').matches
+              ? 'light'
+              : 'dark';
+          var root = document.documentElement;
+          if (resolved === 'dark') {
+            root.classList.add('dark');
+          } else {
+            root.classList.remove('dark');
+          }
+          root.style.colorScheme = resolved;
+        } catch (e) {
+          // Ignore storage access restrictions
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

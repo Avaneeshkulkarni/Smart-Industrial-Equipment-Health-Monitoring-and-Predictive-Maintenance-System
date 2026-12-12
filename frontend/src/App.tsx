@@ -4,6 +4,7 @@ import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { EquipmentList } from './pages/EquipmentList';
 import { EquipmentDetails } from './pages/EquipmentDetails';
+import { EquipmentSimulation } from './pages/EquipmentSimulation';
 import { CustomDatasetUpload } from './pages/CustomDatasetUpload';
 import { AlertSettings } from './pages/AlertSettings';
 import { DashboardLayout } from './layouts/DashboardLayout';
@@ -17,8 +18,9 @@ function ProtectedLayout(): React.ReactElement {
     <DashboardLayout>
       <Routes>
         <Route path="dashboard"      element={<Dashboard />} />
-        <Route path="equipment"      element={<EquipmentList />} />
-        <Route path="equipment/:id"  element={<EquipmentDetails />} />
+        <Route path="equipment" element={<EquipmentList />} />
+        <Route path="equipment/:id/simulation" element={<EquipmentSimulation />} />
+        <Route path="equipment/:id" element={<EquipmentDetails />} />
         <Route path="upload-dataset" element={<CustomDatasetUpload />} />
         <Route path="alert-settings" element={<AlertSettings />} />
         <Route path="*"              element={<Navigate to="dashboard" replace />} />

@@ -1,33 +1,64 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Edit2,
+  Info,
   Mail,
   Plus,
-  Trash2,
-  Edit2,
-  Check,
-  X,
-  Send,
   RefreshCw,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
+  Send,
   ShieldAlert,
+  Trash2,
+  X,
+  XCircle,
 } from 'lucide-react';
-import { clsx } from 'clsx';
 import { fetchEquipment } from '../services/equipmentApi';
 import {
-  fetchSmtpConfigStatus,
-  fetchRecipients,
   createRecipient,
-  updateRecipient,
   deleteRecipient,
-  fetchNotificationLogs,
   fetchAlertStates,
+  fetchNotificationLogs,
+  fetchRecipients,
+  fetchSmtpConfigStatus,
   sendTestEmail,
+  updateRecipient,
   type AlertRecipient,
 } from '../services/notificationApi';
+import { formatTimestampUtc, parseSensorTimestamp } from '../utils/chartData';
+import { sanitizeErrorMessage } from '../utils/errorSanitizer';
+import { Card } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/Select';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../components/ui/Table';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../components/ui/Dialog';
+import { EmptyState, ErrorState, SkeletonCard } from '../components/shared/Feedback';
+
+const ALL_VALUE = '__all__';
+const LOG_LIMIT = 100;
 
 const ROLE_OPTIONS = [
   'Maintenance Engineer',
@@ -37,64 +68,122 @@ const ROLE_OPTIONS = [
   'Technician',
 ];
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Matches backend/app/schemas/notification.py EMAIL_REGEX & structural rules
+const EMAIL_REGEX = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+
+function validateEmail(raw: string): string | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return 'Email address is required.';
+  if (cleaned.length < 3 || cleaned.length > 254) {
+    return 'Email address must be between 3 and 254 characters.';
+  }
+  if (!EMAIL_REGEX.test(cleaned)) {
+    return 'Enter a valid email address (for example, name@company.com).';
+  }
+  const parts = cleaned.split('@');
+  if (parts.length !== 2) return 'Enter a valid email address.';
+  const [local, domain] = parts;
+  if (!local || local.length > 64 || cleaned.includes('..') || domain.startsWith('-') || domain.endsWith('-')) {
+    return 'Enter a valid email address.';
+  }
+  return null;
+}
+
+function formatLogTimestamp(raw: string | null | undefined): string {
+  if (!raw) return '—';
+  const parsed = parseSensorTimestamp(raw);
+  if (!parsed.ok) return raw;
+  return `${formatTimestampUtc(parsed.ms)}${parsed.timezoneAssumedUtc ? ' (naive UTC)' : ''}`;
+}
 
 export function AlertSettings(): React.ReactElement {
   const [searchParams] = useSearchParams();
   const initialEquipment = searchParams.get('equipmentId') ?? '';
   const queryClient = useQueryClient();
 
-  const [equipmentFilter, setEquipmentFilter] = useState<string>(initialEquipment);
-  const [logStatusFilter, setLogStatusFilter] = useState<string>('');
+  const [equipmentFilter, setEquipmentFilter] = useState<string>(initialEquipment || ALL_VALUE);
+  const [logStatusFilter, setLogStatusFilter] = useState<string>(ALL_VALUE);
 
-  // Add recipient form
+  // Add recipient form (preserved on failed submission)
   const [formEquipId, setFormEquipId] = useState<string>(initialEquipment);
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formRole, setFormRole] = useState('Maintenance Engineer');
   const [formRecovery, setFormRecovery] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
-  // Inline edit state
+  // Edit recipient state
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editRole, setEditRole] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
+  const [rowToggleError, setRowToggleError] = useState<string | null>(null);
+  const [pendingToggleIds, setPendingToggleIds] = useState<Record<number, boolean>>({});
+
+  // Accessible delete confirmation dialog
+  const [deleteTarget, setDeleteTarget] = useState<AlertRecipient | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // Test email state
   const [testEmail, setTestEmail] = useState('');
-  const [testFeedback, setTestFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testFeedback, setTestFeedback] = useState<{
+    tone: 'accepted' | 'failed' | 'unconfirmed';
+    text: string;
+  } | null>(null);
+
+  const activeEquipQuery = equipmentFilter === ALL_VALUE ? undefined : equipmentFilter;
+  const activeStatusQuery = logStatusFilter === ALL_VALUE ? undefined : logStatusFilter;
 
   const { data: equipment = [] } = useQuery({
     queryKey: ['equipment'],
-    queryFn: () => fetchEquipment(),
+    queryFn: ({ signal }) => fetchEquipment(undefined, signal),
   });
 
-  const { data: smtpStatus } = useQuery({
+  const {
+    data: smtpStatus,
+    isLoading: smtpLoading,
+    error: smtpError,
+  } = useQuery({
     queryKey: ['smtpStatus'],
-    queryFn: fetchSmtpConfigStatus,
+    queryFn: ({ signal }) => fetchSmtpConfigStatus(signal),
   });
 
-  const { data: recipients = [], isLoading: recLoading } = useQuery({
+  const {
+    data: recipients = [],
+    isLoading: recLoading,
+    error: recError,
+    refetch: refetchRecipients,
+  } = useQuery({
     queryKey: ['alertRecipients', equipmentFilter],
-    queryFn: () => fetchRecipients(equipmentFilter || undefined),
+    queryFn: ({ signal }) => fetchRecipients(activeEquipQuery, signal),
   });
 
-  const { data: logs = [], isLoading: logsLoading, isFetching: logsFetching, refetch: refetchLogs } = useQuery({
+  const {
+    data: logs = [],
+    isLoading: logsLoading,
+    isFetching: logsFetching,
+    error: logsError,
+    refetch: refetchLogs,
+  } = useQuery({
     queryKey: ['notificationLogs', equipmentFilter, logStatusFilter],
-    queryFn: () =>
-      fetchNotificationLogs({
-        equipmentId: equipmentFilter || undefined,
-        status: logStatusFilter || undefined,
-        limit: 100,
-      }),
+    queryFn: ({ signal }) =>
+      fetchNotificationLogs(
+        {
+          equipmentId: activeEquipQuery,
+          status: activeStatusQuery,
+          limit: LOG_LIMIT,
+        },
+        signal,
+      ),
     refetchInterval: 10_000,
   });
 
   const { data: alertStates = [] } = useQuery({
     queryKey: ['alertStates'],
-    queryFn: fetchAlertStates,
+    queryFn: ({ signal }) => fetchAlertStates(signal),
     refetchInterval: 10_000,
   });
 
@@ -114,76 +203,130 @@ export function AlertSettings(): React.ReactElement {
     return map;
   }, [equipment]);
 
-  const effectiveAddEquipId = formEquipId || equipment[0]?.id || '';
+  const effectiveAddEquipId = formEquipId || (activeEquipQuery ?? equipment[0]?.id ?? '');
 
   const addMutation = useMutation({
     mutationFn: createRecipient,
-    onSuccess: () => {
+    retry: false,
+    onSuccess: (created) => {
       setFormName('');
       setFormEmail('');
       setFormError(null);
+      setFormSuccess(`Added ${created.name} (${created.email}) for ${created.equipmentId}.`);
       queryClient.invalidateQueries({ queryKey: ['alertRecipients'] });
     },
-    onError: (err: Error) => setFormError(err.message),
+    onError: (err: Error) => {
+      setFormSuccess(null);
+      setFormError(sanitizeErrorMessage(err, 'Failed to add recipient.'));
+    },
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, payload }: { id: number; payload: Parameters<typeof updateRecipient>[1] }) =>
       updateRecipient(id, payload),
+    retry: false,
+    onMutate: ({ id }) => {
+      setRowToggleError(null);
+      setPendingToggleIds((prev) => ({ ...prev, [id]: true }));
+    },
     onSuccess: () => {
       setEditingId(null);
       setEditError(null);
       queryClient.invalidateQueries({ queryKey: ['alertRecipients'] });
     },
-    onError: (err: Error) => setEditError(err.message),
+    onError: (err: Error) => {
+      const safeMsg = sanitizeErrorMessage(err, 'Failed to update recipient.');
+      setRowToggleError(safeMsg);
+      setEditError(safeMsg);
+    },
+    onSettled: (_data, _err, vars) => {
+      setPendingToggleIds((prev) => {
+        const copy = { ...prev };
+        delete copy[vars.id];
+        return copy;
+      });
+    },
   });
 
   const deleteMutation = useMutation({
     mutationFn: deleteRecipient,
+    retry: false,
     onSuccess: () => {
+      setDeleteError(null);
+      setDeleteTarget(null);
       queryClient.invalidateQueries({ queryKey: ['alertRecipients'] });
+    },
+    onError: (err: Error) => {
+      setDeleteError(sanitizeErrorMessage(err, 'Failed to remove recipient.'));
     },
   });
 
   const testMutation = useMutation({
     mutationFn: ({ email, eqId }: { email: string; eqId?: string }) => sendTestEmail(email, eqId),
+    retry: false, // Never auto-resend potentially dispatched emails on network timeout/failure
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['notificationLogs'] });
       if (res.success) {
         setTestFeedback({
-          ok: true,
-          text: `Test email delivered successfully (${res.attempts} attempt${res.attempts === 1 ? '' : 's'}).`,
+          tone: 'accepted',
+          text: `Test email accepted by SMTP server (${res.attempts} attempt${res.attempts === 1 ? '' : 's'}). Mailbox receipt cannot be independently verified from this UI.`,
         });
       } else {
+        const safeErr = res.errorMessage
+          ? sanitizeErrorMessage(res.errorMessage, 'SMTP delivery failed.')
+          : null;
         setTestFeedback({
-          ok: false,
-          text: res.errorMessage || 'Test email failed to deliver. Check SMTP credentials.',
+          tone: 'failed',
+          text: safeErr
+            ? `SMTP send failed (${res.attempts} attempt${res.attempts === 1 ? '' : 's'}): ${safeErr}`
+            : `SMTP send failed after ${res.attempts} attempt(s).`,
         });
       }
     },
-    onError: (err: Error) => setTestFeedback({ ok: false, text: err.message }),
+    onError: (err: Error) => {
+      setTestFeedback({
+        tone: 'unconfirmed',
+        text: `Test request interrupted (${sanitizeErrorMessage(err, 'network or timeout error')}). Outcome is unconfirmed — inspect the notification log before retrying to avoid duplicate emails.`,
+      });
+    },
   });
 
   function handleAddSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (addMutation.isPending) return;
     setFormError(null);
+    setFormSuccess(null);
+
     if (!effectiveAddEquipId) {
-      setFormError('Please select an instrument.');
+      setFormError('Please select a target equipment item.');
       return;
     }
-    if (!formName.trim()) {
-      setFormError('Please enter the responsible person name.');
+    const cleanName = formName.trim();
+    if (!cleanName || cleanName.length > 120) {
+      setFormError('Recipient name is required (1–120 characters).');
       return;
     }
-    if (!EMAIL_PATTERN.test(formEmail.trim())) {
-      setFormError('Please enter a valid email address.');
+    const emailErr = validateEmail(formEmail);
+    if (emailErr) {
+      setFormError(emailErr);
       return;
     }
+    const normalizedEmail = formEmail.trim().toLowerCase();
+    const localDuplicate = recipients.find(
+      (r) => r.equipmentId === effectiveAddEquipId && r.email.toLowerCase() === normalizedEmail,
+    );
+    if (localDuplicate) {
+      setFormError(
+        `Recipient '${normalizedEmail}' is already registered for ${effectiveAddEquipId}.`,
+      );
+      return;
+    }
+
     addMutation.mutate({
       equipmentId: effectiveAddEquipId,
-      name: formName.trim(),
-      email: formEmail.trim(),
-      role: formRole,
+      name: cleanName,
+      email: normalizedEmail,
+      role: formRole.trim() || null,
       isActive: true,
       notifyOnRecovery: formRecovery,
     });
@@ -197,16 +340,36 @@ export function AlertSettings(): React.ReactElement {
     setEditError(null);
   }
 
-  function saveEdit(id: number) {
-    if (!editName.trim() || !EMAIL_PATTERN.test(editEmail.trim())) {
-      setEditError('Enter a valid name and email address.');
+  function saveEdit(rec: AlertRecipient) {
+    if (pendingToggleIds[rec.id]) return;
+    setEditError(null);
+    const cleanName = editName.trim();
+    if (!cleanName || cleanName.length > 120) {
+      setEditError('Recipient name cannot be blank.');
       return;
     }
+    const emailErr = validateEmail(editEmail);
+    if (emailErr) {
+      setEditError(emailErr);
+      return;
+    }
+    const normalizedEmail = editEmail.trim().toLowerCase();
+    const duplicateOther = recipients.find(
+      (other) =>
+        other.id !== rec.id &&
+        other.equipmentId === rec.equipmentId &&
+        other.email.toLowerCase() === normalizedEmail,
+    );
+    if (duplicateOther) {
+      setEditError(`Recipient '${normalizedEmail}' is already registered for ${rec.equipmentId}.`);
+      return;
+    }
+
     updateMutation.mutate({
-      id,
+      id: rec.id,
       payload: {
-        name: editName.trim(),
-        email: editEmail.trim(),
+        name: cleanName,
+        email: normalizedEmail,
         role: editRole.trim() || null,
       },
     });
@@ -214,580 +377,712 @@ export function AlertSettings(): React.ReactElement {
 
   function handleSendTest(e: React.FormEvent) {
     e.preventDefault();
+    if (testMutation.isPending || smtpStatus?.configured === false) return;
     setTestFeedback(null);
-    if (!EMAIL_PATTERN.test(testEmail.trim())) {
-      setTestFeedback({ ok: false, text: 'Enter a valid recipient email address for the test.' });
+    const emailErr = validateEmail(testEmail);
+    if (emailErr) {
+      setTestFeedback({ tone: 'failed', text: emailErr });
       return;
     }
-    testMutation.mutate({ email: testEmail.trim(), eqId: equipmentFilter || undefined });
+    testMutation.mutate({
+      email: testEmail.trim().toLowerCase(),
+      eqId: activeEquipQuery,
+    });
   }
+
+  const smtpConfiguredLabel = smtpError
+    ? 'Status unavailable'
+    : smtpLoading || !smtpStatus
+    ? 'Checking status…'
+    : smtpStatus.configured
+    ? 'Configured (reachability unverified until tested)'
+    : 'Not configured';
+
+  const testDisabled =
+    testMutation.isPending || smtpStatus?.configured === false || smtpLoading;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-zinc-800/90">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-zinc-100 tracking-tight">
-            Email Alert Settings & Delivery Log
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-            Assign responsible personnel per instrument to receive automated critical alerts and recovery notices.
-          </p>
-        </div>
+      {/* Equipment Scope Filter Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[13px] text-[var(--text-secondary)]">
+          Manage equipment alert subscriptions, SMTP verification tests, and recent delivery logs.
+        </p>
 
-        <div className="flex items-center gap-2">
-          <label htmlFor="alert-equip-filter" className="text-xs text-slate-500 dark:text-zinc-400">
-            Instrument:
-          </label>
-          <select
-            id="alert-equip-filter"
+        <div className="w-full sm:w-[260px]">
+          <Select
             value={equipmentFilter}
-            onChange={(e) => {
-              setEquipmentFilter(e.target.value);
-              if (e.target.value) setFormEquipId(e.target.value);
+            onValueChange={(val) => {
+              setEquipmentFilter(val);
+              if (val !== ALL_VALUE) setFormEquipId(val);
             }}
-            className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 text-xs rounded-md px-3 py-1.5 focus:outline-none focus:border-blue-500 cursor-pointer"
           >
-            <option value="">All Instruments ({equipment.length})</option>
-            {equipment.map((eq) => (
-              <option key={eq.id} value={eq.id}>
-                {eq.name} ({eq.id})
-              </option>
-            ))}
-          </select>
+            <SelectTrigger id="alert-equip-filter" aria-label="Filter notifications by equipment">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_VALUE}>
+                All equipment ({equipment.length})
+              </SelectItem>
+              {equipment.map((eq) => (
+                <SelectItem key={eq.id} value={eq.id}>
+                  {eq.id} · {eq.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
 
-      {/* SMTP Configuration Status + Test Delivery */}
-      <section className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div
-              className={clsx(
-                'w-9 h-9 rounded-md border flex items-center justify-center flex-shrink-0',
-                smtpStatus?.configured
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-500/10 dark:border-emerald-500/25 dark:text-emerald-400'
-                  : 'bg-amber-50 border-amber-200 text-amber-700 dark:bg-amber-500/10 dark:border-amber-500/25 dark:text-amber-400'
-              )}
-            >
-              <Mail size={16} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                  SMTP Gateway Status
-                </h3>
-                <span
-                  className={clsx(
-                    'text-[11px] font-medium px-2 py-0.5 rounded border',
-                    smtpStatus?.configured
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/25'
-                      : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/25'
-                  )}
+      {/* Top Row: Add Recipient Card (left) + Test Email Delivery Card (right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <Card className="p-5 lg:col-span-7 space-y-4">
+          <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+            Add recipient
+          </h2>
+
+          <form onSubmit={handleAddSubmit} className="space-y-4" noValidate>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="add-recipient-equipment"
+                  className="block text-[13px] font-medium text-[var(--text-primary)]"
                 >
-                  {smtpStatus?.configured ? 'Configured' : 'Credentials Needed'}
-                </span>
+                  Equipment
+                </label>
+                <Select
+                  value={effectiveAddEquipId}
+                  onValueChange={(val) => setFormEquipId(val)}
+                  disabled={equipment.length === 0}
+                >
+                  <SelectTrigger
+                    id="add-recipient-equipment"
+                    aria-label="Select equipment for new recipient"
+                  >
+                    <SelectValue placeholder="Select equipment" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {equipment.map((eq) => (
+                      <SelectItem key={eq.id} value={eq.id}>
+                        {eq.id} · {eq.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-              <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 font-mono">
-                {smtpStatus
-                  ? `${smtpStatus.smtpHost}:${smtpStatus.smtpPort} · ${
-                      smtpStatus.useSsl ? 'SSL' : smtpStatus.useTls ? 'STARTTLS' : 'Plain'
-                    }${smtpStatus.fromEmailMasked ? ` · From ${smtpStatus.fromEmailMasked}` : ''}`
-                  : 'Loading SMTP status…'}
-              </p>
-              {!smtpStatus?.configured && (
-                <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">
-                  Configure <code className="font-mono">SMTP_HOST</code>,{' '}
-                  <code className="font-mono">SMTP_USERNAME</code>, and{' '}
-                  <code className="font-mono">SMTP_PASSWORD</code> in{' '}
-                  <code className="font-mono">backend/.env</code> to enable live email delivery.
-                </p>
-              )}
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="add-recipient-name"
+                  className="block text-[13px] font-medium text-[var(--text-primary)]"
+                >
+                  Name
+                </label>
+                <Input
+                  id="add-recipient-name"
+                  type="text"
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  placeholder="Recipient name"
+                  maxLength={120}
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="add-recipient-email"
+                  className="block text-[13px] font-medium text-[var(--text-primary)]"
+                >
+                  Email address
+                </label>
+                <Input
+                  id="add-recipient-email"
+                  type="email"
+                  value={formEmail}
+                  onChange={(e) => setFormEmail(e.target.value)}
+                  placeholder="name@company.com"
+                  maxLength={254}
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="add-recipient-role"
+                  className="block text-[13px] font-medium text-[var(--text-primary)]"
+                >
+                  Role
+                </label>
+                <Select value={formRole} onValueChange={setFormRole}>
+                  <SelectTrigger id="add-recipient-role" aria-label="Select recipient role">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ROLE_OPTIONS.map((role) => (
+                      <SelectItem key={role} value={role}>
+                        {role}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
-          </div>
 
-          {/* Test Email Form */}
-          <form onSubmit={handleSendTest} className="flex flex-wrap items-center gap-2">
-            <input
-              type="email"
-              value={testEmail}
-              onChange={(e) => setTestEmail(e.target.value)}
-              placeholder="Send test email to…"
-              className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100 rounded-md px-3 py-1.5 text-xs w-56 focus:outline-none focus:border-blue-500"
-              aria-label="Test email recipient"
-            />
-            <button
-              type="submit"
-              disabled={testMutation.isPending}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Send size={12} />
-              {testMutation.isPending ? 'Sending…' : 'Send Test'}
-            </button>
-          </form>
-        </div>
-
-        {testFeedback && (
-          <div
-            role="status"
-            className={clsx(
-              'rounded-md border px-3 py-2 text-xs flex items-center gap-2',
-              testFeedback.ok
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-500/10 dark:border-emerald-500/25 dark:text-emerald-300'
-                : 'bg-red-50 border-red-200 text-red-800 dark:bg-red-500/10 dark:border-red-500/25 dark:text-red-300'
-            )}
-          >
-            {testFeedback.ok ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
-            <span>{testFeedback.text}</span>
-          </div>
-        )}
-      </section>
-
-      {/* Add Responsible Person */}
-      <section className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-              Add Alert Recipient
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-              Multiple engineers or managers can be subscribed per instrument.
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleAddSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-          <div className="lg:col-span-3">
-            <label htmlFor="add-equip" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1">
-              Instrument
-            </label>
-            <select
-              id="add-equip"
-              value={effectiveAddEquipId}
-              onChange={(e) => setFormEquipId(e.target.value)}
-              className="w-full bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100 rounded-md px-3 py-1.5 text-xs focus:outline-none focus:border-blue-500"
-            >
-              {equipment.map((eq) => (
-                <option key={eq.id} value={eq.id}>
-                  {eq.name} ({eq.id})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="lg:col-span-2">
-            <label htmlFor="add-name" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1">
-              Responsible Person
-            </label>
-            <input
-              id="add-name"
-              type="text"
-              value={formName}
-              onChange={(e) => setFormName(e.target.value)}
-              placeholder="e.g. Jordan Patel"
-              className="w-full bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100 rounded-md px-3 py-1.5 text-xs focus:outline-none focus:border-blue-500"
-            />
-          </div>
-
-          <div className="lg:col-span-3">
-            <label htmlFor="add-email" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1">
-              Email Address
-            </label>
-            <input
-              id="add-email"
-              type="email"
-              value={formEmail}
-              onChange={(e) => setFormEmail(e.target.value)}
-              placeholder="engineer@company.com"
-              className="w-full bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100 rounded-md px-3 py-1.5 text-xs focus:outline-none focus:border-blue-500"
-            />
-          </div>
-
-          <div className="lg:col-span-2">
-            <label htmlFor="add-role" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1">
-              Role
-            </label>
-            <select
-              id="add-role"
-              value={formRole}
-              onChange={(e) => setFormRole(e.target.value)}
-              className="w-full bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-zinc-100 rounded-md px-3 py-1.5 text-xs focus:outline-none focus:border-blue-500"
-            >
-              {ROLE_OPTIONS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="lg:col-span-2 flex items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400 cursor-pointer">
+            <div className="flex items-center gap-2">
               <input
+                id="add-recipient-recovery"
                 type="checkbox"
                 checked={formRecovery}
                 onChange={(e) => setFormRecovery(e.target.checked)}
-                className="rounded border-slate-300 dark:border-zinc-700 accent-blue-600"
+                className="h-4 w-4 rounded border-[var(--border-input)] accent-[var(--btn-primary-bg)]"
               />
-              Recovery
-            </label>
+              <label
+                htmlFor="add-recipient-recovery"
+                className="text-[13px] text-[var(--text-primary)] cursor-pointer"
+              >
+                Include recovery notifications
+              </label>
+            </div>
 
-            <button
-              type="submit"
-              disabled={addMutation.isPending}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+            {formError && (
+              <div
+                role="alert"
+                className="rounded-[8px] border border-[var(--status-critical-border)] bg-[var(--status-critical-surface)] px-3 py-2 text-[12px] text-[var(--status-critical-text)] flex items-start gap-2"
+              >
+                <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            {formSuccess && (
+              <div
+                role="status"
+                className="rounded-[8px] border border-[var(--status-healthy-border)] bg-[var(--status-healthy-surface)] px-3 py-2 text-[12px] text-[var(--status-healthy-text)] flex items-start gap-2"
+              >
+                <CheckCircle2 size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>{formSuccess}</span>
+              </div>
+            )}
+
+            <Button type="submit" variant="primary" disabled={addMutation.isPending}>
+              <Plus size={14} aria-hidden="true" />
+              <span>{addMutation.isPending ? 'Adding recipient…' : 'Add recipient'}</span>
+            </Button>
+          </form>
+        </Card>
+
+        <Card className="p-5 lg:col-span-5 space-y-4">
+          <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+            Test email delivery
+          </h2>
+
+          <form onSubmit={handleSendTest} className="space-y-3" noValidate>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="test-email-input"
+                className="block text-[13px] font-medium text-[var(--text-primary)]"
+              >
+                Email address
+              </label>
+              <Input
+                id="test-email-input"
+                type="email"
+                value={testEmail}
+                onChange={(e) => setTestEmail(e.target.value)}
+                placeholder="name@company.com"
+                disabled={smtpStatus?.configured === false}
+              />
+            </div>
+
+            <Button type="submit" variant="secondary" disabled={testDisabled}>
+              <Send size={14} aria-hidden="true" />
+              <span>{testMutation.isPending ? 'Sending test…' : 'Send test email'}</span>
+            </Button>
+          </form>
+
+          {testFeedback && (
+            <div
+              role="status"
+              className={`rounded-[8px] border px-3 py-2.5 text-[12px] flex items-start gap-2 ${
+                testFeedback.tone === 'accepted'
+                  ? 'border-[var(--status-healthy-border)] bg-[var(--status-healthy-surface)] text-[var(--status-healthy-text)]'
+                  : testFeedback.tone === 'unconfirmed'
+                  ? 'border-[var(--status-warning-border)] bg-[var(--status-warning-surface)] text-[var(--status-warning-text)]'
+                  : 'border-[var(--status-critical-border)] bg-[var(--status-critical-surface)] text-[var(--status-critical-text)]'
+              }`}
             >
-              <Plus size={13} />
-              Add
-            </button>
+              {testFeedback.tone === 'accepted' ? (
+                <CheckCircle2 size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>{testFeedback.text}</span>
+            </div>
+          )}
+
+          <div className="border-t border-[var(--border-default)] pt-3 space-y-1.5">
+            <p className="text-[12px] text-[var(--text-secondary)]">SMTP configuration status</p>
+            <p className="text-[14px] font-semibold text-[var(--text-primary)]">
+              {smtpConfiguredLabel}
+            </p>
+            {smtpError ? (
+              <p className="text-[12px] text-[var(--status-critical-text)]">
+                Unable to load SMTP configuration status from backend.
+              </p>
+            ) : smtpStatus ? (
+              <p className="text-[12px] font-mono text-[var(--text-secondary)]">
+                {smtpStatus.smtpHost || 'No host configured'}
+                {smtpStatus.smtpPort ? `:${smtpStatus.smtpPort}` : ''} ·{' '}
+                {smtpStatus.useSsl ? 'SSL' : smtpStatus.useTls ? 'STARTTLS' : 'Plain'}
+                {smtpStatus.fromEmailMasked ? ` · From ${smtpStatus.fromEmailMasked}` : ''}
+                {typeof smtpStatus.maxRetries === 'number'
+                  ? ` · Max retries ${smtpStatus.maxRetries}`
+                  : ''}
+              </p>
+            ) : null}
+            {smtpStatus && !smtpStatus.configured && (
+              <p className="text-[12px] text-[var(--status-warning-text)]">
+                Backend SMTP settings are not configured. Outbound test email sending is disabled.
+              </p>
+            )}
           </div>
-        </form>
+        </Card>
+      </div>
 
-        {formError && (
-          <p className="text-xs text-red-700 dark:text-red-400" role="alert">
-            {formError}
-          </p>
-        )}
-      </section>
-
-      {/* Recipients Table */}
-      <section className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-            Configured Recipients ({recipients.length})
-          </h3>
-          {editError && <span className="text-xs text-red-700 dark:text-red-400">{editError}</span>}
+      {/* Configured Recipients Table */}
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+              Configured recipients ({recipients.length})
+            </h2>
+            <p className="text-[12px] text-[var(--text-secondary)]">
+              Equipment-specific subscriptions, recovery preferences, and active states.
+            </p>
+          </div>
+          {editError && (
+            <p role="alert" className="text-[12px] text-[var(--status-critical-text)]">
+              {editError}
+            </p>
+          )}
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-50 dark:bg-[#161a22] border-b border-slate-200 dark:border-zinc-800 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                <th className="py-2.5 px-4">Equipment</th>
-                <th className="py-2.5 px-4">Monitor State</th>
-                <th className="py-2.5 px-4">Recipient</th>
-                <th className="py-2.5 px-4">Email</th>
-                <th className="py-2.5 px-4">Role</th>
-                <th className="py-2.5 px-4">Recovery</th>
-                <th className="py-2.5 px-4">Active</th>
-                <th className="py-2.5 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/70">
-              {recLoading ? (
-                <tr>
-                  <td colSpan={8} className="py-6 text-center text-slate-400 dark:text-zinc-500">
-                    Loading recipients…
-                  </td>
-                </tr>
-              ) : recipients.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-500 dark:text-zinc-500">
-                    No email recipients configured yet. Add a responsible person above.
-                  </td>
-                </tr>
-              ) : (
-                recipients.map((rec) => {
+        {rowToggleError && !editError && (
+          <div
+            role="alert"
+            className="rounded-[8px] border border-[var(--status-critical-border)] bg-[var(--status-critical-surface)] px-3 py-2 text-[12px] text-[var(--status-critical-text)]"
+          >
+            Failed to update recipient setting: {rowToggleError}
+          </div>
+        )}
+
+        {recLoading ? (
+          <SkeletonCard className="h-36" />
+        ) : recError ? (
+          <ErrorState error={recError} onRetry={() => refetchRecipients()} />
+        ) : recipients.length === 0 ? (
+          <EmptyState
+            icon={Mail}
+            title="No recipients configured"
+            description="No alert recipients are registered for the selected equipment scope."
+          />
+        ) : (
+          <TableContainer>
+            <Table aria-label="Configured email alert recipients">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Equipment</TableHead>
+                  <TableHead>Alert state</TableHead>
+                  <TableHead>Recipient</TableHead>
+                  <TableHead>Email</TableHead>
+                  <TableHead>Role</TableHead>
+                  <TableHead>Recovery</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {recipients.map((rec) => {
                   const eqInfo = equipById.get(rec.equipmentId);
                   const alertState = stateByEquip.get(rec.equipmentId) ?? 'normal';
                   const isEditing = editingId === rec.id;
+                  const rowBusy = Boolean(pendingToggleIds[rec.id]);
 
                   return (
-                    <tr key={rec.id} className="hover:bg-slate-50 dark:hover:bg-zinc-800/30">
-                      <td className="py-3 px-4">
+                    <TableRow key={rec.id}>
+                      <TableCell>
                         <Link
-                          to={`/equipment/${rec.equipmentId}`}
-                          className="font-medium text-slate-900 dark:text-zinc-100 hover:text-blue-600 dark:hover:text-blue-400 block"
+                          to={`/equipment/${encodeURIComponent(rec.equipmentId)}`}
+                          className="font-mono text-[13px] font-medium text-[var(--text-primary)] hover:underline block"
                         >
-                          {eqInfo?.name ?? rec.equipmentId}
-                        </Link>
-                        <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-500">
                           {rec.equipmentId}
-                        </span>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <span
-                          className={clsx(
-                            'inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium capitalize',
-                            alertState === 'critical'
-                              ? 'bg-red-50 text-red-700 border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/25'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/25'
-                          )}
-                        >
-                          {alertState === 'critical' && <ShieldAlert size={11} />}
-                          {alertState}
-                        </span>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
-                            className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-300 dark:border-zinc-700 rounded px-2 py-1 text-xs w-36 text-slate-900 dark:text-zinc-100"
-                          />
-                        ) : (
-                          <span className="text-slate-800 dark:text-zinc-200 font-medium">
-                            {rec.name}
+                        </Link>
+                        {eqInfo?.name && (
+                          <span className="text-[12px] text-[var(--text-secondary)]">
+                            {eqInfo.name}
                           </span>
                         )}
-                      </td>
+                      </TableCell>
 
-                      <td className="py-3 px-4 font-mono">
+                      <TableCell>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[11px] font-medium capitalize ${
+                            alertState === 'critical'
+                              ? 'border-[var(--status-critical-border)] bg-[var(--status-critical-surface)] text-[var(--status-critical-text)]'
+                              : 'border-[var(--border-default)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {alertState === 'critical' && <ShieldAlert size={11} aria-hidden="true" />}
+                          {alertState}
+                        </span>
+                      </TableCell>
+
+                      <TableCell>
                         {isEditing ? (
-                          <input
+                          <Input
+                            aria-label={`Edit name for ${rec.email}`}
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="h-8 w-36 text-[12px]"
+                          />
+                        ) : (
+                          <span className="font-medium text-[var(--text-primary)]">{rec.name}</span>
+                        )}
+                      </TableCell>
+
+                      <TableCell className="font-mono text-[12px]">
+                        {isEditing ? (
+                          <Input
+                            aria-label={`Edit email for ${rec.name}`}
                             type="email"
                             value={editEmail}
                             onChange={(e) => setEditEmail(e.target.value)}
-                            className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-300 dark:border-zinc-700 rounded px-2 py-1 text-xs w-48 text-slate-900 dark:text-zinc-100"
+                            className="h-8 w-44 text-[12px]"
                           />
                         ) : (
-                          <span className="text-slate-600 dark:text-zinc-300">{rec.email}</span>
+                          <span>{rec.email}</span>
                         )}
-                      </td>
+                      </TableCell>
 
-                      <td className="py-3 px-4">
+                      <TableCell className="text-[12px] text-[var(--text-secondary)]">
                         {isEditing ? (
-                          <input
-                            type="text"
+                          <Input
+                            aria-label={`Edit role for ${rec.name}`}
                             value={editRole}
                             onChange={(e) => setEditRole(e.target.value)}
-                            className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-300 dark:border-zinc-700 rounded px-2 py-1 text-xs w-36 text-slate-900 dark:text-zinc-100"
+                            className="h-8 w-36 text-[12px]"
                           />
                         ) : (
-                          <span className="text-slate-500 dark:text-zinc-400">{rec.role || '—'}</span>
+                          <span>{rec.role || '—'}</span>
                         )}
-                      </td>
+                      </TableCell>
 
-                      <td className="py-3 px-4">
-                        <button
+                      <TableCell>
+                        <Button
                           type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={rowBusy}
+                          aria-pressed={rec.notifyOnRecovery}
+                          aria-label={`Toggle recovery notifications for ${rec.name}`}
                           onClick={() =>
                             updateMutation.mutate({
                               id: rec.id,
                               payload: { notifyOnRecovery: !rec.notifyOnRecovery },
                             })
                           }
-                          className={clsx(
-                            'px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer transition-colors',
-                            rec.notifyOnRecovery
-                              ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/10 dark:text-blue-400 dark:border-blue-500/25'
-                              : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-zinc-800 dark:text-zinc-500 dark:border-zinc-700'
-                          )}
+                          className="h-7 px-2 text-[11px]"
                         >
                           {rec.notifyOnRecovery ? 'Enabled' : 'Off'}
-                        </button>
-                      </td>
+                        </Button>
+                      </TableCell>
 
-                      <td className="py-3 px-4">
-                        <button
+                      <TableCell>
+                        <Button
                           type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={rowBusy}
+                          aria-pressed={rec.isActive}
+                          aria-label={`Toggle active status for ${rec.name}`}
                           onClick={() =>
                             updateMutation.mutate({
                               id: rec.id,
                               payload: { isActive: !rec.isActive },
                             })
                           }
-                          className={clsx(
-                            'px-2 py-0.5 rounded text-[11px] font-medium border cursor-pointer transition-colors',
+                          className={`h-7 px-2 text-[11px] ${
                             rec.isActive
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/25'
-                              : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-zinc-800 dark:text-zinc-500 dark:border-zinc-700'
-                          )}
+                              ? 'text-[var(--status-healthy-text)]'
+                              : 'text-[var(--text-secondary)]'
+                          }`}
                         >
                           {rec.isActive ? 'Active' : 'Paused'}
-                        </button>
-                      </td>
+                        </Button>
+                      </TableCell>
 
-                      <td className="py-3 px-4 text-right">
+                      <TableCell className="text-right">
                         <div className="inline-flex items-center gap-1">
                           {isEditing ? (
                             <>
-                              <button
+                              <Button
                                 type="button"
-                                onClick={() => saveEdit(rec.id)}
-                                className="p-1 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 rounded cursor-pointer"
-                                aria-label="Save changes"
+                                variant="ghost"
+                                size="sm"
+                                disabled={rowBusy}
+                                onClick={() => saveEdit(rec)}
+                                aria-label={`Save changes for ${rec.name}`}
+                                className="h-8 w-8 p-0 text-[var(--status-healthy-text)]"
                               >
-                                <Check size={14} />
-                              </button>
-                              <button
+                                <Check size={14} aria-hidden="true" />
+                              </Button>
+                              <Button
                                 type="button"
-                                onClick={() => setEditingId(null)}
-                                className="p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-zinc-800 rounded cursor-pointer"
-                                aria-label="Cancel edit"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setEditingId(null);
+                                  setEditError(null);
+                                }}
+                                aria-label={`Cancel editing ${rec.name}`}
+                                className="h-8 w-8 p-0"
                               >
-                                <X size={14} />
-                              </button>
+                                <X size={14} aria-hidden="true" />
+                              </Button>
                             </>
                           ) : (
                             <>
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="sm"
                                 onClick={() => startEdit(rec)}
-                                className="p-1 text-slate-500 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 rounded cursor-pointer"
                                 aria-label={`Edit ${rec.name}`}
+                                className="h-8 w-8 p-0"
                               >
-                                <Edit2 size={13} />
-                              </button>
-                              <button
+                                <Edit2 size={14} aria-hidden="true" />
+                              </Button>
+                              <Button
                                 type="button"
-                                onClick={() => deleteMutation.mutate(rec.id)}
-                                className="p-1 text-slate-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded cursor-pointer"
+                                variant="ghost"
+                                size="sm"
+                                onClick={(e) => {
+                                  deleteTriggerRef.current = e.currentTarget;
+                                  setDeleteError(null);
+                                  setDeleteTarget(rec);
+                                }}
                                 aria-label={`Remove ${rec.name}`}
+                                className="h-8 w-8 p-0 text-[var(--status-critical-text)]"
                               >
-                                <Trash2 size={13} />
-                              </button>
+                                <Trash2 size={14} aria-hidden="true" />
+                              </Button>
                             </>
                           )}
                         </div>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                })}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
+      </Card>
 
-      {/* Notification Delivery History */}
-      <section className="bg-white dark:bg-[#11141a] border border-slate-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+      {/* Notification Log */}
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-              Email Notification History
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-              Audit trail of all dispatched critical alerts, recovery notices, and test emails.
+            <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+              Notification log
+            </h2>
+            <p className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5 mt-0.5">
+              <Info size={12} aria-hidden="true" />
+              <span>
+                Showing up to {LOG_LIMIT} most recent backend events (older notification history may exist).
+              </span>
             </p>
           </div>
 
           <div className="flex items-center gap-2">
-            <select
-              value={logStatusFilter}
-              onChange={(e) => setLogStatusFilter(e.target.value)}
-              className="bg-slate-50 dark:bg-[#0b0d11] border border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-zinc-200 text-xs rounded-md px-2.5 py-1 focus:outline-none focus:border-blue-500"
-              aria-label="Filter notification logs by delivery status"
-            >
-              <option value="">All Statuses</option>
-              <option value="sent">Sent</option>
-              <option value="failed">Failed</option>
-            </select>
+            <div className="w-40">
+              <Select value={logStatusFilter} onValueChange={setLogStatusFilter}>
+                <SelectTrigger aria-label="Filter notification log by delivery status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_VALUE}>All statuses</SelectItem>
+                  <SelectItem value="sent">Accepted (sent)</SelectItem>
+                  <SelectItem value="failed">Failed</SelectItem>
+                  <SelectItem value="skipped">Skipped</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={() => refetchLogs()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-[#161a22] dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-800 text-xs font-medium cursor-pointer"
+              aria-label="Refresh notification log"
             >
-              <RefreshCw size={12} className={logsFetching ? 'animate-spin' : ''} />
-              Refresh
-            </button>
+              <RefreshCw
+                size={13}
+                className={logsFetching ? 'animate-spin' : ''}
+                aria-hidden="true"
+              />
+              <span>Refresh</span>
+            </Button>
           </div>
         </div>
 
-        <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead className="bg-slate-50 dark:bg-[#161a22] sticky top-0 z-10 border-b border-slate-200 dark:border-zinc-800 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-              <tr>
-                <th className="py-2.5 px-4">Timestamp</th>
-                <th className="py-2.5 px-4">Equipment</th>
-                <th className="py-2.5 px-4">Recipient</th>
-                <th className="py-2.5 px-4">Type</th>
-                <th className="py-2.5 px-4">Condition</th>
-                <th className="py-2.5 px-4 text-right">Fail Prob</th>
-                <th className="py-2.5 px-4">Delivery</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/70">
-              {logsLoading ? (
-                <tr>
-                  <td colSpan={7} className="py-6 text-center text-slate-400 dark:text-zinc-500">
-                    Loading notification logs…
-                  </td>
-                </tr>
-              ) : logs.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-500 dark:text-zinc-500">
-                    No notification events recorded yet.
-                  </td>
-                </tr>
-              ) : (
-                logs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-zinc-800/30">
-                    <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                      {log.createdAt.slice(0, 19).replace('T', ' ')}
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <span className="font-medium text-slate-900 dark:text-zinc-100 block">
-                        {log.equipmentName}
-                      </span>
-                      <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-500">
+        {logsLoading ? (
+          <SkeletonCard className="h-36" />
+        ) : logsError ? (
+          <ErrorState error={logsError} onRetry={() => refetchLogs()} />
+        ) : logs.length === 0 ? (
+          <EmptyState
+            icon={Mail}
+            title="No notification events"
+            description="No notification events match the active equipment or status filter."
+          />
+        ) : (
+          <TableContainer className="max-h-[400px] overflow-y-auto">
+            <Table aria-label="Email notification delivery log">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Recorded (UTC)</TableHead>
+                  <TableHead>Equipment</TableHead>
+                  <TableHead>Recipient</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Subject / Summary</TableHead>
+                  <TableHead>Outcome</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {logs.map((log) => (
+                  <TableRow key={log.id}>
+                    <TableCell className="font-mono text-[12px] text-[var(--text-secondary)] whitespace-nowrap">
+                      {formatLogTimestamp(log.createdAt)}
+                    </TableCell>
+                    <TableCell>
+                      <span className="font-mono text-[12px] font-medium block">
                         {log.equipmentId}
                       </span>
-                    </td>
-                    <td className="py-2.5 px-4">
+                      <span className="text-[12px] text-[var(--text-secondary)]">
+                        {log.equipmentName}
+                      </span>
+                    </TableCell>
+                    <TableCell>
                       {log.recipientName && (
-                        <span className="text-slate-800 dark:text-zinc-200 font-medium block">
-                          {log.recipientName}
-                        </span>
+                        <span className="font-medium block text-[13px]">{log.recipientName}</span>
                       )}
-                      <span className="font-mono text-[11px] text-slate-500 dark:text-zinc-400">
+                      <span className="font-mono text-[12px] text-[var(--text-secondary)]">
                         {log.recipientEmail}
                       </span>
-                    </td>
-                    <td className="py-2.5 px-4">
-                      <span
-                        className={clsx(
-                          'px-2 py-0.5 rounded border text-[11px] font-medium capitalize',
-                          log.notificationType === 'critical_alert'
-                            ? 'bg-red-50 text-red-700 border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/25'
-                            : log.notificationType === 'recovery'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/25'
-                            : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/10 dark:text-blue-400 dark:border-blue-500/25'
-                        )}
-                      >
-                        {log.notificationType.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-4 max-w-xs">
-                      <p className="text-slate-700 dark:text-zinc-300 truncate" title={log.conditionSummary}>
-                        {log.conditionSummary}
+                    </TableCell>
+                    <TableCell className="text-[12px] capitalize">
+                      {log.notificationType.replace(/_/g, ' ')}
+                    </TableCell>
+                    <TableCell className="max-w-xs">
+                      <p className="text-[13px] truncate" title={log.subject}>
+                        {log.subject || log.conditionSummary}
                       </p>
-                      {log.errorMessage && (
-                        <p className="text-[11px] text-red-600 dark:text-red-400 truncate mt-0.5" title={log.errorMessage}>
-                          {log.errorMessage}
-                        </p>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-zinc-300">
-                      {log.failureProbability !== null ? `${(log.failureProbability * 100).toFixed(1)}%` : '—'}
-                    </td>
-                    <td className="py-2.5 px-4">
+                      {log.errorMessage && (() => {
+                        const safeLogErr = sanitizeErrorMessage(log.errorMessage, 'SMTP delivery error');
+                        return (
+                          <p
+                            className="text-[11px] text-[var(--status-critical-text)] truncate mt-0.5"
+                            title={safeLogErr}
+                          >
+                            {safeLogErr}
+                          </p>
+                        );
+                      })()}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
                       {log.status === 'sent' ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
-                          <CheckCircle2 size={12} />
-                          Sent
+                        <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--status-healthy-text)]">
+                          <CheckCircle2 size={13} aria-hidden="true" />
+                          <span>Sent ({log.attempts})</span>
                         </span>
+                      ) : log.status === 'skipped' ? (
+                        <span className="text-[12px] text-[var(--text-secondary)]">Skipped</span>
                       ) : (
-                        <span
-                          className="inline-flex items-center gap-1 text-red-700 dark:text-red-400 font-medium"
-                          title={log.errorMessage ?? undefined}
-                        >
-                          <XCircle size={12} />
-                          Failed ({log.attempts})
+                        <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--status-critical-text)]">
+                          <XCircle size={13} aria-hidden="true" />
+                          <span>Failed ({log.attempts})</span>
                         </span>
                       )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
+      </Card>
+
+      {/* Accessible Delete Confirmation Dialog */}
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+            window.setTimeout(() => deleteTriggerRef.current?.focus(), 0);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogTitle>Remove alert recipient</DialogTitle>
+          <DialogDescription className="mt-2">
+            Are you sure you want to remove{' '}
+            <strong className="text-[var(--text-primary)]">{deleteTarget?.name}</strong> (
+            <span className="font-mono">{deleteTarget?.email}</span>) from alerts for{' '}
+            <strong className="font-mono text-[var(--text-primary)]">
+              {deleteTarget?.equipmentId}
+            </strong>
+            ? They will no longer receive critical or recovery emails for this equipment.
+          </DialogDescription>
+
+          {deleteError && (
+            <p
+              role="alert"
+              className="mt-3 rounded-[6px] border border-[var(--status-critical-border)] bg-[var(--status-critical-surface)] px-3 py-2 text-[12px] text-[var(--status-critical-text)]"
+            >
+              Failed to remove recipient: {deleteError}
+            </p>
+          )}
+
+          <div className="mt-5 flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={deleteMutation.isPending}
+              onClick={() => {
+                setDeleteTarget(null);
+                window.setTimeout(() => deleteTriggerRef.current?.focus(), 0);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={deleteMutation.isPending}
+              onClick={() => {
+                if (deleteTarget && !deleteMutation.isPending) {
+                  deleteMutation.mutate(deleteTarget.id);
+                }
+              }}
+            >
+              {deleteMutation.isPending ? 'Removing…' : 'Confirm removal'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
