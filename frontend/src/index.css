@@ -24,6 +24,7 @@
   --bg-sidebar: #fafafa;
   --bg-card: #ffffff;
   --bg-surface: #ffffff;
+  --bg-subtle: #f5f5f5;
   --bg-card-subtle: #f6f6f6;
   --bg-hover: #f5f5f5;
   --bg-elevated: #f5f5f5;
@@ -44,6 +45,7 @@
   --border-interactive: #858585;
   --border-strong: #737373;
   --focus-ring: #171717;
+  --ring-focus: #171717;
 
   /* Primary & Secondary Actions */
   --btn-primary-bg: #171717;
@@ -112,6 +114,7 @@
   --bg-sidebar: #171717;
   --bg-card: #171717;
   --bg-surface: #171717;
+  --bg-subtle: #202020;
   --bg-card-subtle: #171717;
   --bg-hover: #262626;
   --bg-elevated: #262626;
@@ -132,6 +135,7 @@
   --border-interactive: #737373;
   --border-strong: #858585;
   --focus-ring: #fafafa;
+  --ring-focus: #fafafa;
 
   /* Primary & Secondary Actions */
   --btn-primary-bg: #e5e5e5;

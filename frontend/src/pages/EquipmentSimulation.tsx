@@ -234,7 +234,7 @@ interface SimulationWorkspaceProps {
   onRetryStatus: () => void;
   metadataFeatures: string[] | undefined;
   latestReading: SensorReading | null | undefined;
-  onRefreshReadings: () => Promise<unknown>;
+  onRefreshReadings: () => Promise<{ data?: SensorReading | null }>;
 }
 
 function SimulationWorkspace({
@@ -407,14 +407,15 @@ function SimulationWorkspace({
 
   async function handleInitializeFromReadings() {
     cancelPendingInference();
-    await onRefreshReadings();
-    if (!latestReading?.values) {
+    const refreshed = await onRefreshReadings();
+    const reading = refreshed?.data ?? latestReading;
+    if (!reading?.values) {
       setInputOriginNote(
         'No verified latest sensor readings were available from the backend; existing hypothetical inputs kept.',
       );
       return;
     }
-    const vals = latestReading.values;
+    const vals = reading.values;
     const pick = (candidates: string[]): number | null => {
       for (const k of candidates) {
         const v = vals[k];
@@ -444,7 +445,7 @@ function SimulationWorkspace({
     }
     setDrafts(next);
     setActivePreset('custom');
-    const parsedTs = parseSensorTimestamp(latestReading.timestamp);
+    const parsedTs = parseSensorTimestamp(reading.timestamp);
     const tsLabel = parsedTs.ok ? formatTimestampUtc(parsedTs.ms) : 'timestamp unavailable';
     setInputOriginNote(
       matchedKeys.length > 0
@@ -748,13 +749,36 @@ function SimulationWorkspace({
             </div>
 
             <div className="border-b border-[var(--border-default)] pb-3">
-              <p className="text-[13px] text-[var(--text-secondary)]">Failure risk</p>
-              <p className="mt-1 text-[20px] font-semibold text-[var(--text-primary)]">
-                Unavailable
+              <p className="text-[13px] text-[var(--text-secondary)]">
+                Failure risk{resultStale ? ' (stale previous result)' : ''}
               </p>
-              <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                No verified calibrated failure probability model is available.
+              <p className="mt-1 text-[20px] font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                {!modelAvailable
+                  ? 'Unavailable'
+                  : activePrediction?.signals?.xgboost &&
+                    typeof activePrediction.signals.xgboost.probability === 'number'
+                  ? `${(activePrediction.signals.xgboost.probability * 100).toFixed(1)}%`
+                  : showPending
+                  ? 'Running inference…'
+                  : 'Awaiting inference'}
               </p>
+              {!modelAvailable ? (
+                <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                  Model unavailable for this equipment type.
+                </p>
+              ) : activePrediction?.signals?.xgboost ? (
+                <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                  XGBoost classifier score ·{' '}
+                  <strong className="text-[var(--text-primary)]">
+                    {activePrediction.signals.xgboost.triggered ? 'Triggered' : 'Below threshold'}
+                  </strong>{' '}
+                  (thresh {Math.round(activePrediction.signals.xgboost.threshold * 100)}%)
+                </p>
+              ) : (
+                <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                  Adjust telemetry inputs or run simulation to compute failure risk.
+                </p>
+              )}
             </div>
 
             <div>

@@ -358,6 +358,38 @@ export function EquipmentDetails(): React.ReactElement {
       : formatEquipmentHealthScore(equipment);
 
   const isModelActive = Boolean(prediction?.isRealModel) && prediction?.available !== false;
+  const xgbSignal = prediction?.signals?.xgboost;
+  const xgbProbability =
+    condition !== 'offline' &&
+    isModelActive &&
+    typeof xgbSignal?.probability === 'number' &&
+    Number.isFinite(xgbSignal.probability)
+      ? xgbSignal.probability
+      : null;
+  const failureRiskValue =
+    xgbProbability !== null ? `${(xgbProbability * 100).toFixed(1)}%` : '—';
+  const failureRiskSummary =
+    condition === 'offline'
+      ? 'Equipment offline'
+      : predError && !prediction
+      ? 'Unavailable'
+      : !prediction
+      ? 'Loading…'
+      : !isModelActive || xgbProbability === null
+      ? 'Unavailable'
+      : xgbSignal?.triggered
+      ? 'Threshold exceeded'
+      : 'Within threshold';
+  const failureRiskContext =
+    condition === 'offline'
+      ? 'Asset not streaming'
+      : !isModelActive || xgbProbability === null
+      ? 'No verified probability model'
+      : `XGBoost score (thresh ${
+          typeof xgbSignal?.threshold === 'number'
+            ? `${Math.round(xgbSignal.threshold * 100)}%`
+            : '—'
+        })`;
   const healthSummaryText = predError && !prediction
     ? 'Stored asset score'
     : !prediction
@@ -484,9 +516,9 @@ export function EquipmentDetails(): React.ReactElement {
           />
           <MetricCard
             label="Failure risk"
-            value="—"
-            summary="Unavailable"
-            context="No verified probability model"
+            value={failureRiskValue}
+            summary={failureRiskSummary}
+            context={failureRiskContext}
           />
           <MetricCard
             label="Remaining useful life"
