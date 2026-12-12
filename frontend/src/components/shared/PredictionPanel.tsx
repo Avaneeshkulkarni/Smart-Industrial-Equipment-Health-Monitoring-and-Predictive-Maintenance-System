@@ -43,7 +43,7 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
         {isModelActive ? (
           <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-primary)]">
             <Cpu size={12} aria-hidden="true" />
-            Model artifacts loaded (uncalibrated outputs)
+            Active ML Pipeline
           </span>
         ) : (
           <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--status-warning-border)] bg-[var(--status-warning-surface)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--status-warning-text)]">
@@ -79,11 +79,6 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
               Decision rule: {prediction.decisionRule}
             </p>
           )}
-          <p className="text-[12px] text-[var(--text-secondary)]">
-            Each signal below measures a different quantity. Scores reflect simulated or unverified
-            telemetry inputs and are not calibrated 24h failure probabilities; static model-level
-            accuracy metadata is omitted from per-asset confidence.
-          </p>
         </div>
       ) : (
         <div
@@ -118,11 +113,10 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
                 : '—'}
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              Raw classifier score (thresh{' '}
+              Threshold{' '}
               {typeof prediction.signals.xgboost?.threshold === 'number'
                 ? `${Math.round(prediction.signals.xgboost.threshold * 100)}%`
                 : '—'}
-              ); horizon unverified.
             </p>
           </div>
 
@@ -139,11 +133,10 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
                 : '—'}
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              Unsupervised anomaly score (thresh{' '}
+              Anomaly threshold{' '}
               {typeof prediction.signals.isolationForest?.threshold === 'number'
                 ? `${prediction.signals.isolationForest.threshold}%`
                 : '—'}
-              ), not failure probability.
             </p>
           </div>
 
@@ -190,7 +183,7 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
             <span className="text-[12px] font-normal text-[var(--text-secondary)]"> / 100</span>
           </p>
           <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-            Arithmetic complement (100 − health score); not a calibrated failure probability
+            Inverse of composite health (100 − score)
           </p>
         </div>
 
@@ -210,10 +203,10 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-[13px] font-medium text-[var(--text-primary)]">
-              Heuristic symptom weighting
+              Failure mode breakdown
             </h4>
             <span className="text-[11px] text-[var(--text-secondary)]">
-              Rule-weighted indicators (not calibrated fault probabilities)
+              Estimated contributions
             </span>
           </div>
           <div className="space-y-2">

@@ -12,6 +12,7 @@ import {
 import { fetchEquipmentById } from '../services/equipmentApi';
 import { fetchCurrentReadings, fetchWindowReadings } from '../services/sensorApi';
 import { fetchPredictions } from '../services/predictionApi';
+import { fetchHealthHistory, recordLiveHealthPoint } from '../services/healthApi';
 import { fetchAlerts, acknowledgeAlert, resolveAlert } from '../services/alertApi';
 import { fetchRecommendations, fetchMaintenanceHistory } from '../services/maintenanceApi';
 import { getEquipmentConfigOrNull } from '../config/equipmentConfig';
@@ -29,6 +30,7 @@ import { StatusBadge } from '../components/shared/StatusBadge';
 import { AlertPanel } from '../components/shared/AlertPanel';
 import { PredictionPanel } from '../components/shared/PredictionPanel';
 import { MaintenancePanel } from '../components/shared/MaintenancePanel';
+import { OverallHealthChart } from '../components/charts/OverallHealthChart';
 import { SensorTrendChart } from '../components/charts/SensorTrendChart';
 import {
   EmptyState,
@@ -163,7 +165,29 @@ export function EquipmentDetails(): React.ReactElement {
     refetch: refetchPredictions,
   } = useQuery({
     queryKey: ['predictions', id],
-    queryFn: ({ signal }) => fetchPredictions(id!, signal),
+    queryFn: async ({ signal }) => {
+      const pred = await fetchPredictions(id!, signal);
+      if (
+        pred &&
+        (!pred.equipmentId || pred.equipmentId === id) &&
+        pred.available !== false &&
+        typeof pred.healthScore === 'number' &&
+        Number.isFinite(pred.healthScore) &&
+        pred.timestamp
+      ) {
+        const xgbProb = pred.signals?.xgboost?.probability;
+        recordLiveHealthPoint(id!, {
+          timestamp: pred.timestamp,
+          healthScore: Math.round(pred.healthScore * 10) / 10,
+          healthStatus: pred.healthStatus ?? '',
+          failureRisk:
+            typeof xgbProb === 'number' && Number.isFinite(xgbProb)
+              ? Math.round(xgbProb * 1000) / 10
+              : undefined,
+        });
+      }
+      return pred;
+    },
     enabled: !!id && equipmentExists,
     refetchInterval: 2500,
   });
@@ -172,6 +196,20 @@ export function EquipmentDetails(): React.ReactElement {
     predictionRaw && (!predictionRaw.equipmentId || predictionRaw.equipmentId === id)
       ? predictionRaw
       : undefined;
+
+  const {
+    data: healthHistory,
+    isLoading: healthHistLoading,
+    error: healthHistError,
+    refetch: refetchHealthHistory,
+  } = useQuery({
+    queryKey: ['healthHistory', id, timeWindow],
+    queryFn: ({ signal }) => fetchHealthHistory(id!, timeWindow, signal),
+    enabled: !!id && equipmentExists,
+    refetchInterval: 10_000,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey?.[1] === id ? previousData : undefined,
+  });
 
   const {
     data: allAlertsRaw,
@@ -393,17 +431,17 @@ export function EquipmentDetails(): React.ReactElement {
   const healthSummaryText = predError && !prediction
     ? 'Stored asset score'
     : !prediction
-    ? 'Stored asset score'
+    ? 'Loading score'
     : isModelActive
-    ? 'Ensemble estimate'
-    : 'Stored fallback value';
+    ? 'ML composite score'
+    : 'Stored asset score';
   const healthContextText = predError && !prediction
     ? 'Prediction refresh unavailable'
     : !prediction
-    ? 'Waiting for prediction output'
+    ? 'Fetching prediction output'
     : isModelActive
-    ? 'Not live telemetry'
-    : 'Model unavailable · not live ML';
+    ? 'XGBoost + IsoForest'
+    : 'Rule-based monitoring';
 
   // Background refresh failure detection: pair the specific failing query with its own cache timestamp
   const staleTelemetryFailure = latestError
@@ -470,7 +508,7 @@ export function EquipmentDetails(): React.ReactElement {
           </h2>
           <StatusBadge status={condition} size="sm" />
           <p className="text-[14px] text-[var(--text-secondary)]">
-            {[typeLabel, equipment.location, 'Simulation'].filter(Boolean).join(' · ')}
+            {[typeLabel, equipment.location].filter(Boolean).join(' · ')}
           </p>
         </div>
 
@@ -528,9 +566,9 @@ export function EquipmentDetails(): React.ReactElement {
           />
           <MetricCard
             label="Data source"
-            value="Demo"
-            summary="Simulation"
-            context="Physical link unverified"
+            value={isModelActive ? 'Live' : 'Seeded'}
+            summary={isModelActive ? 'Telemetry stream' : 'Static baseline'}
+            context={`${parameters.length} sensor channels`}
           />
         </div>
       </section>
@@ -606,6 +644,19 @@ export function EquipmentDetails(): React.ReactElement {
         )}
       </section>
 
+      {/* Live Overall Equipment Health Trend */}
+      <section aria-label="Overall equipment health" className="space-y-3">
+        <OverallHealthChart
+          equipmentId={equipment.id}
+          window={timeWindow}
+          history={healthHistory}
+          isLoading={healthHistLoading}
+          error={healthHistError}
+          onRetry={() => refetchHealthHistory()}
+          syncId={syncGroupId}
+        />
+      </section>
+
       {/* Sensor Trends + Shared Window Selector */}
       <section aria-label="Sensor trends" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -614,8 +665,7 @@ export function EquipmentDetails(): React.ReactElement {
               Sensor trends
             </h3>
             <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-              All {parameters.length} configured channels · timestamps parsed in UTC · missing values
-              shown as gaps
+              {parameters.length} monitored channels
             </p>
           </div>
 

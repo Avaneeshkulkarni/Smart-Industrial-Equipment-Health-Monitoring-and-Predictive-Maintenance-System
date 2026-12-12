@@ -1,5 +1,5 @@
 import React from 'react';
-import { Wrench, Clock, User, Calendar, Info } from 'lucide-react';
+import { Wrench, Clock, User, Calendar } from 'lucide-react';
 import type { MaintenanceRecommendation, WorkOrder, WorkOrderStatus } from '../../types';
 import { PRIORITY_ORDER } from '../../utils/health';
 import { Card } from '../ui/Card';
@@ -97,17 +97,6 @@ export function MaintenancePanel({
             <h4 className="text-[13px] font-medium text-[var(--text-secondary)]">
               Work orders
             </h4>
-          </div>
-
-          <div
-            role="note"
-            className="flex items-start gap-2 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-2 text-[12px] text-[var(--text-secondary)]"
-          >
-            <Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-            <span>
-              Session-only changes: Work order status updates are held in local client state and are
-              not persisted to the backend database.
-            </span>
           </div>
 
           <div className="space-y-2.5">

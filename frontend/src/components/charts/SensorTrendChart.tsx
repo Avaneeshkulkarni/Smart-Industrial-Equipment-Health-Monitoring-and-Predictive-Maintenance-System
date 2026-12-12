@@ -182,24 +182,17 @@ export function SensorTrendChart({
 
   const freshnessNote = useMemo(() => {
     if (latestObs.isFuture && latestObs.timestampMs !== null) {
-      return `Future timestamp excluded from current status (${formatTimestampUtc(latestObs.timestampMs)})`;
+      return `Future timestamp (${formatTimestampUtc(latestObs.timestampMs)})`;
     }
     if (latestObs.value !== null && latestObs.timestampMs !== null) {
       const age = formatRelativeAge(latestObs.timestampMs);
       const tsStr = formatTimestampUtc(latestObs.timestampMs);
-      if (latestObs.timestampProvenance === 'merged') {
-        return `Merged snapshot (${tsStr}) · individual sensor time unconfirmed${
-          latestObs.isStale ? ` · stale (${age})` : age ? ` · ${age}` : ''
-        }`;
-      }
-      return `${tsStr}${latestObs.timezoneAssumedUtc ? ' (naive UTC)' : ''}${
-        latestObs.isStale ? ` · stale (${age})` : age ? ` · ${age}` : ''
-      }`;
+      return `${tsStr}${latestObs.isStale ? ` · stale (${age})` : age ? ` · ${age}` : ''}`;
     }
     if (series.latestMs !== null && series.stats.current !== null) {
       return `Latest sample: ${formatTimestampUtc(series.latestMs)}`;
     }
-    return 'No valid current reading returned';
+    return 'No recent reading';
   }, [latestObs, series.latestMs, series.stats]);
 
   const coverageSummary = useMemo(() => {
@@ -261,9 +254,11 @@ export function SensorTrendChart({
             <h3 className="text-[16px] font-semibold leading-6 text-[var(--text-primary)]">
               {parameter.label}
             </h3>
-            <span className="text-[12px] font-mono text-[var(--text-secondary)]">
-              {parameter.unit ? `(${parameter.unit})` : '(unit unavailable)'}
-            </span>
+            {parameter.unit && (
+              <span className="text-[12px] font-mono text-[var(--text-secondary)]">
+                ({parameter.unit})
+              </span>
+            )}
           </div>
           <p
             className={`mt-1 text-[20px] font-semibold leading-7 font-mono tabular-nums ${
@@ -484,60 +479,45 @@ export function SensorTrendChart({
               </span>
             </span>
             {hasWarningThreshold && (
-              <span
-                className="inline-flex items-center gap-1 font-mono text-[11px]"
-                title="Prototype UI threshold — not an engineering standard"
-              >
+              <span className="inline-flex items-center gap-1 font-mono text-[11px]">
                 <span
                   className="inline-block w-3 border-t-2 border-dashed"
                   style={{ borderColor: palette.warning }}
                   aria-hidden="true"
                 />
                 <span>
-                  Proto warn {parameter.warningThreshold}
+                  Warn {parameter.warningThreshold}
                   {parameter.unit ? ` ${parameter.unit}` : ''}
                 </span>
               </span>
             )}
             {hasCriticalThreshold && (
-              <span
-                className="inline-flex items-center gap-1 font-mono text-[11px]"
-                title="Prototype UI threshold — not an engineering standard"
-              >
+              <span className="inline-flex items-center gap-1 font-mono text-[11px]">
                 <span
                   className="inline-block w-3 border-t-2 border-dotted"
                   style={{ borderColor: palette.critical }}
                   aria-hidden="true"
                 />
                 <span>
-                  Proto crit {parameter.criticalThreshold}
+                  Crit {parameter.criticalThreshold}
                   {parameter.unit ? ` ${parameter.unit}` : ''}
                 </span>
               </span>
             )}
           </div>
 
-          <span
-            className="font-mono text-[11px] tabular-nums"
-            title="Computed strictly from returned valid samples"
-          >
+          <span className="font-mono text-[11px] tabular-nums">
             Min {formatStatNumber(series.stats.min, parameter.decimalPlaces)} · Avg{' '}
             {formatStatNumber(series.stats.avg, parameter.decimalPlaces)} · Max{' '}
             {formatStatNumber(series.stats.max, parameter.decimalPlaces)}
           </span>
         </div>
 
-        <p
-          className={`text-[11px] leading-4 ${
-            series.hitRowCap ||
-            series.futureTimestampCount > 0 ||
-            series.conflictingDuplicateCount > 0
-              ? 'text-[var(--status-warning-text)]'
-              : 'text-[var(--text-secondary)]'
-          }`}
-        >
-          {coverageSummary}
-        </p>
+        {series.hitRowCap && (
+          <p className="text-[11px] leading-4 text-[var(--status-warning-text)]">
+            {coverageSummary}
+          </p>
+        )}
       </div>
 
       {/* Accessible data-table alternative */}

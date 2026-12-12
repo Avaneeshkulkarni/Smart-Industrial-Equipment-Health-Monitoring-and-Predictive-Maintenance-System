@@ -470,6 +470,97 @@ class RoboticArmMLService:
             "modelMetadata": self.metadata.get("test_metrics", {"accuracy": 0.9389, "f1": 0.956})
         }
 
+    def predict_batch(self, df: pd.DataFrame) -> list[dict]:
+        """Runs vectorized tri-signal inference across a historical telemetry DataFrame."""
+        if not self.loaded:
+            raise RuntimeError("Robotic arm ML models are not loaded.")
+
+        work = df.copy()
+        for col in BASE_FEATURES:
+            if col not in work.columns:
+                work[col] = np.nan
+            else:
+                work[col] = pd.to_numeric(work[col], errors="coerce")
+
+        work[BASE_FEATURES] = self.imputer.transform(work[BASE_FEATURES])
+        for col in ["vibration_rms", "temperature_motor", "current_phase_avg", "pressure_level", "rpm"]:
+            work[f"{col}_rolling_mean"] = work[col].rolling(window=5, min_periods=1).mean()
+            work[f"{col}_diff"] = work[col].diff().fillna(0.0)
+
+        feat_cols = self.metadata["feature_columns"]
+        X_df = work[feat_cols]
+
+        xgb_probs = self.xgb_model.predict_proba(X_df)[:, 1]
+        X_iso_scaled = self.iso_scaler.transform(X_df)
+        raw_scores = -self.iso_model.decision_function(X_iso_scaled)
+        score_min = float(self.metadata.get("score_min", -0.0974))
+        score_max = float(self.metadata.get("score_max", 0.3105))
+        denom = max(1e-5, score_max - score_min)
+        anomaly_risks = np.clip(((raw_scores - score_min) / denom) * 100.0, 0.0, 100.0)
+
+        X_lstm_scaled = self.lstm_scaler.transform(X_df)
+        sequences = _build_lstm_sequences(X_lstm_scaled, sequence_length=20)
+        if getattr(self, "is_keras_lstm", False):
+            lstm_probs = self.lstm_model.predict(sequences, verbose=0).ravel()
+        else:
+            import torch
+            seq_tensor = torch.from_numpy(np.ascontiguousarray(sequences, dtype=np.float32))
+            with torch.no_grad():
+                lstm_probs = self.lstm_model(seq_tensor).numpy().ravel()
+
+        xgb_thresh = float(self.metadata.get("xgb_threshold", 0.32))
+        lstm_thresh = float(self.metadata.get("lstm_threshold", 0.74))
+        anomaly_thresh = float(self.metadata.get("anomaly_threshold", 70.0))
+
+        results = []
+        for i in range(len(X_df)):
+            xgb_prob = float(xgb_probs[i])
+            xgb_risk = float(xgb_prob * 100.0)
+            anomaly_risk = float(anomaly_risks[i])
+            lstm_prob = float(lstm_probs[i])
+            health_score = float(np.clip(100.0 - (0.60 * xgb_risk) - (0.40 * anomaly_risk), 0.0, 100.0))
+            anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
+            temporal_warning = bool(lstm_prob >= lstm_thresh)
+
+            if xgb_prob >= 0.45:
+                predicted_failure = 1
+                decision_rule = "Direct XGBoost High Probability (>= 0.45)"
+            elif (xgb_prob >= xgb_thresh) and (anomaly_risk >= 50.0 or temporal_warning):
+                predicted_failure = 1
+                decision_rule = "Gated Failure: XGBoost >= Threshold AND (Anomaly >= 50% OR Temporal Warning)"
+            else:
+                predicted_failure = 0
+                decision_rule = "Normal Operating Boundary"
+
+            results.append({
+                "healthScore": round(health_score, 1),
+                "healthStatus": _classify_health_status(health_score),
+                "predictedFailure": predicted_failure,
+                "probability": round(xgb_prob, 4),
+                "decisionRule": decision_rule,
+                "anomalyWarning": anomaly_warning,
+                "temporalWarning": temporal_warning,
+                "signals": {
+                    "xgboost": {
+                        "probability": round(xgb_prob, 4),
+                        "riskScore": round(xgb_risk, 1),
+                        "threshold": round(xgb_thresh, 2),
+                        "triggered": bool(xgb_prob >= xgb_thresh),
+                    },
+                    "isolationForest": {
+                        "anomalyRisk": round(anomaly_risk, 1),
+                        "threshold": round(anomaly_thresh, 1),
+                        "triggered": anomaly_warning,
+                    },
+                    "lstm": {
+                        "probability": round(lstm_prob, 4),
+                        "threshold": round(lstm_thresh, 2),
+                        "triggered": temporal_warning,
+                    },
+                },
+            })
+        return results
+
 
 class CNCMachineMLService:
     """Multi-Signal ML Service for CNC Machine (`cnc_complete_system.pkl`)."""

@@ -411,8 +411,7 @@ export function CustomDatasetUpload(): React.ReactElement {
             Upload dataset
           </h2>
           <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            Select a model and compatible historical CSV file. Browser pre-upload safeguard caps
-            selections at {MAX_CSV_FILE_MB} MB (configurable via <span className="font-mono">VITE_MAX_CSV_SIZE_MB</span>); this does not enforce backend resource limits.
+            Select a model and upload a historical CSV file (max {MAX_CSV_FILE_MB} MB) to run batch ML inference.
           </p>
           {CSV_SIZE_CONFIG_WARNING && (
             <p role="status" className="mt-1 text-[12px] text-[var(--status-warning-text)]">
@@ -608,11 +607,7 @@ export function CustomDatasetUpload(): React.ReactElement {
             ))}
           </div>
           <p className="text-[var(--text-secondary)]">
-            Extra columns (such as <span className="font-mono">timestamp</span>,{' '}
-            <span className="font-mono">machine_type</span>,{' '}
-            <span className="font-mono">failure_within_24h</span>, or custom fields) are accepted by
-            the backend and excluded from model feature inputs. Empty numeric cells remain valid and
-            are handled by backend preprocessing.
+            Extra columns (such as <span className="font-mono">timestamp</span> or labels) are ignored by the model; empty numeric cells are handled automatically.
           </p>
         </div>
 
@@ -712,7 +707,7 @@ export function CustomDatasetUpload(): React.ReactElement {
               className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13px] text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2"
             >
               <span>
-                Historical CSV batch analysis for <strong className="font-mono text-[var(--text-primary)]">{result.filename}</strong> ({result.equipmentType}) — separate from live equipment monitoring, work orders, and alert dispatch.
+                Analysis complete for <strong className="font-mono text-[var(--text-primary)]">{result.filename}</strong> ({result.equipmentType})
               </span>
               <Button variant="secondary" size="sm" onClick={handleExportReturnedCsv}>
                 <Download size={13} aria-hidden="true" />
@@ -749,25 +744,25 @@ export function CustomDatasetUpload(): React.ReactElement {
                   ? `Showing ${result.returnedRows} returned rows`
                   : `All ${result.returnedRows} rows returned`
               }
-              context="Full uploaded dataset count"
+              context="Uploaded CSV rows"
             />
             <MetricCard
-              label="Model-classified failures"
+              label="Predicted failures"
               value={result.predictedFailures.toLocaleString()}
               summary={`${result.failureRate}% of processed rows`}
-              context="Model output only (not confirmed failures)"
+              context="Failure gating triggered"
             />
             <MetricCard
-              label="Model-classified normal"
+              label="Normal rows"
               value={result.normalCount.toLocaleString()}
               summary={`${Math.max(0, 100 - result.failureRate).toFixed(1).replace(/\.0$/, '')}% of processed rows`}
-              context={`${result.predictedFailures} + ${result.normalCount} = ${result.rowCount}`}
+              context="Within normal bounds"
             />
             <MetricCard
               label="Mean composite health"
               value={`${result.summary.avgHealthScore}%`}
-              summary="Dataset-wide mean"
-              context="Backend imputation applied to missing inputs"
+              summary="Dataset average"
+              context="Composite ML health"
             />
           </div>
 

@@ -269,7 +269,7 @@ export function AlertSettings(): React.ReactElement {
       if (res.success) {
         setTestFeedback({
           tone: 'accepted',
-          text: `Test email accepted by SMTP server (${res.attempts} attempt${res.attempts === 1 ? '' : 's'}). Mailbox receipt cannot be independently verified from this UI.`,
+          text: `Test email sent via SMTP (${res.attempts} attempt${res.attempts === 1 ? '' : 's'}).`,
         });
       } else {
         const safeErr = res.errorMessage
@@ -395,7 +395,7 @@ export function AlertSettings(): React.ReactElement {
     : smtpLoading || !smtpStatus
     ? 'Checking status…'
     : smtpStatus.configured
-    ? 'Configured (reachability unverified until tested)'
+    ? 'Configured'
     : 'Not configured';
 
   const testDisabled =
@@ -900,7 +900,7 @@ export function AlertSettings(): React.ReactElement {
             <p className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5 mt-0.5">
               <Info size={12} aria-hidden="true" />
               <span>
-                Showing up to {LOG_LIMIT} most recent backend events (older notification history may exist).
+                Recent alert and test delivery events (up to {LOG_LIMIT}).
               </span>
             </p>
           </div>

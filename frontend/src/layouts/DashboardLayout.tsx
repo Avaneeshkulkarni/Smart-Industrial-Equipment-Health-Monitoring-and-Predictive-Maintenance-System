@@ -452,10 +452,10 @@ function ProvenanceStatus(): React.ReactElement {
       <div
         role="status"
         className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--status-warning-text)] whitespace-nowrap"
-        title="Backend API is unreachable; telemetry freshness and physical machine connectivity cannot be verified."
+        title="Backend API request failed."
       >
         <WifiOff size={13} className="shrink-0" aria-hidden="true" />
-        <span className="truncate">API unreachable · connectivity unverified</span>
+        <span className="truncate">API unreachable</span>
       </div>
     );
   }
@@ -466,7 +466,7 @@ function ProvenanceStatus(): React.ReactElement {
         role="status"
         className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--text-secondary)] whitespace-nowrap"
       >
-        <span className="truncate">Checking API availability…</span>
+        <span className="truncate">Connecting…</span>
       </div>
     );
   }
@@ -478,19 +478,14 @@ function ProvenanceStatus(): React.ReactElement {
     <div
       role="status"
       className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-[var(--text-secondary)] whitespace-nowrap"
-      title={
-        isAvailabilityStale
-          ? 'API availability check is stale; physical machine link and telemetry provenance are not verified by /api/health.'
-          : 'API reachable; physical machine link and telemetry provenance are not verified by /api/health.'
-      }
     >
       <Radio size={13} className="shrink-0" aria-hidden="true" />
       <span className="truncate">
         {isApiHealthy
           ? isAvailabilityStale
-            ? 'API status stale · link unverified'
-            : 'API connected · link unverified'
-          : 'API unverified · link unverified'}
+            ? 'API status stale'
+            : 'API connected'
+          : 'API offline'}
       </span>
     </div>
   );

@@ -4,8 +4,9 @@ Sensor / Readings API router.
   GET /api/equipment/{id}/health    — health snapshot
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+import pandas as pd
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
@@ -186,4 +187,112 @@ def get_health(equipment_id: str, db: Session = Depends(get_db)):
         "status": status_map.get(equip.status, "healthy"),
         "anomalyScore": anomaly_score,
         "trend": trend,
+    }
+
+
+@router.get("/{equipment_id}/health-history")
+def get_health_history(
+    equipment_id: str,
+    window: str = Query("1H", description="Time window: 1H, 6H, 24H, 7D, 30D"),
+    db: Session = Depends(get_db),
+):
+    """
+    Computes a chronological overall equipment health time-series from stored sensor readings
+    using the equipment's trained ML inference pipeline (without fabricating synthetic trends).
+    """
+    equip = db.query(EquipmentModel).filter(EquipmentModel.id == equipment_id).first()
+    if not equip:
+        raise HTTPException(status_code=404, detail="Equipment not found")
+
+    norm_type = ml_registry.normalize_type(equip.type)
+    if not ml_registry.is_available(norm_type):
+        return {
+            "equipmentId": equip.id,
+            "available": False,
+            "reason": f"No trained ML model artifact available for {equip.type}.",
+            "points": [],
+        }
+
+    window_hours = {"1H": 1, "6H": 6, "24H": 24, "7D": 168, "30D": 720}
+    hours = window_hours.get(window, 1)
+    cutoff = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
+
+    rows = (
+        db.query(SensorReadingModel)
+        .filter(
+            SensorReadingModel.equipment_id == equipment_id,
+            SensorReadingModel.timestamp >= cutoff,
+        )
+        .order_by(desc(SensorReadingModel.timestamp))
+        .limit(500)
+        .all()
+    )
+    if not rows:
+        return {
+            "equipmentId": equip.id,
+            "available": True,
+            "points": [],
+        }
+
+    # Chronological order (oldest -> newest)
+    chron_rows = list(reversed(rows))
+
+    # Build feature table preserving partial rows so forward-fill resolves multi-channel state
+    timestamps: list[str] = []
+    feature_rows: list[dict] = []
+    for r in chron_rows:
+        vals = r.values if isinstance(r.values, dict) else {}
+        timestamps.append(r.timestamp)
+        feature_rows.append({
+            "vibration_rms": vals.get("vibration_rms", vals.get("vibration")),
+            "temperature_motor": vals.get("temperature_motor", vals.get("temperature", vals.get("spindleTemperature"))),
+            "current_phase_avg": vals.get("current_phase_avg", vals.get("current", vals.get("motorCurrent"))),
+            "pressure_level": vals.get("pressure_level", vals.get("pressure")),
+            "rpm": vals.get("rpm", vals.get("spindleSpeed", vals.get("speed"))),
+            "ambient_temp": vals.get("ambient_temp"),
+            "hours_since_maintenance": vals.get("hours_since_maintenance", float(equip.operating_hours)),
+        })
+
+    df = pd.DataFrame(feature_rows).ffill().bfill()
+    defaults = {
+        "vibration_rms": 1.4,
+        "temperature_motor": 48.0,
+        "current_phase_avg": 14.5,
+        "pressure_level": 6.2,
+        "rpm": 1600.0,
+        "ambient_temp": 22.0,
+        "hours_since_maintenance": float(equip.operating_hours or 120.0),
+    }
+    for col, default_val in defaults.items():
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(default_val)
+
+    # Cap scored points at 60 evenly-spaced samples (always preserving newest sample) for fast live polling
+    max_points = 60
+    if len(df) > max_points:
+        step = (len(df) - 1) / (max_points - 1)
+        indices = sorted({round(i * step) for i in range(max_points)})
+        df = df.iloc[indices].reset_index(drop=True)
+        timestamps = [timestamps[i] for i in indices]
+
+    try:
+        results = ml_registry.predict_batch(norm_type, df)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Health history inference failed: {exc}")
+
+    points = []
+    for ts, res in zip(timestamps, results):
+        xgb_prob = res.get("signals", {}).get("xgboost", {}).get("probability", res.get("probability", 0.0))
+        anom_risk = res.get("signals", {}).get("isolationForest", {}).get("anomalyRisk", 0.0)
+        points.append({
+            "timestamp": ts,
+            "healthScore": res["healthScore"],
+            "healthStatus": res["healthStatus"],
+            "failureRisk": round(float(xgb_prob) * 100.0, 1),
+            "anomalyRisk": round(float(anom_risk), 1),
+        })
+
+    return {
+        "equipmentId": equip.id,
+        "available": True,
+        "points": points,
     }

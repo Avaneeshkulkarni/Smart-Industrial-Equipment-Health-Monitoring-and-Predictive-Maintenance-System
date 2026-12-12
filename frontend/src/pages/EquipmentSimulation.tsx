@@ -15,7 +15,6 @@ import { fetchEquipmentById } from '../services/equipmentApi';
 import { fetchCurrentReadings } from '../services/sensorApi';
 import {
   fetchMlStatus,
-  fetchModelMetadata,
   runEquipmentInference,
   type MLModelStatusEntry,
   type MLPredictionResponse,
@@ -232,7 +231,6 @@ interface SimulationWorkspaceProps {
   modelStatusLoading: boolean;
   modelStatusError: unknown;
   onRetryStatus: () => void;
-  metadataFeatures: string[] | undefined;
   latestReading: SensorReading | null | undefined;
   onRefreshReadings: () => Promise<{ data?: SensorReading | null }>;
 }
@@ -243,7 +241,6 @@ function SimulationWorkspace({
   modelStatusLoading,
   modelStatusError,
   onRetryStatus,
-  metadataFeatures,
   latestReading,
   onRefreshReadings,
 }: SimulationWorkspaceProps): React.ReactElement {
@@ -255,7 +252,7 @@ function SimulationWorkspace({
   );
   const [activePreset, setActivePreset] = useState<string>('nominal');
   const [inputOriginNote, setInputOriginNote] = useState<string>(
-    'Hypothetical preset values loaded — not live physical sensor readings.',
+    'Preset: Nominal baseline',
   );
 
   const [isPending, setIsPending] = useState(false);
@@ -394,14 +391,14 @@ function SimulationWorkspace({
   function updateFieldDraft(key: TelemetryKey, value: string) {
     cancelPendingInference();
     setActivePreset('custom');
-    setInputOriginNote('Custom hypothetical simulation values.');
+    setInputOriginNote('Custom simulation inputs');
     setDrafts((prev) => ({ ...prev, [key]: value }));
   }
 
   function applyPreset(preset: ScenarioPreset) {
     cancelPendingInference();
     setActivePreset(preset.key);
-    setInputOriginNote(`Loaded hypothetical preset: ${preset.name}.`);
+    setInputOriginNote(`Preset: ${preset.name}`);
     setDrafts(valuesToDrafts(preset.values));
   }
 
@@ -468,12 +465,11 @@ function SimulationWorkspace({
       {/* Mandatory Simulation Isolation Banner (matches Figma V4.1 top bar) */}
       <div
         role="note"
-        className="rounded-[8px] border border-[var(--status-warning-border)] bg-[var(--status-warning-surface)] px-4 py-3 text-[13px] font-medium text-[var(--status-warning-text)] flex items-start gap-2.5"
+        className="rounded-[8px] border border-[var(--status-warning-border)] bg-[var(--status-warning-surface)] px-4 py-2.5 text-[13px] font-medium text-[var(--status-warning-text)] flex items-start gap-2.5"
       >
         <FlaskConical size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
         <span>
-          Simulation only — hypothetical inputs do not control physical equipment, alter telemetry,
-          acknowledge alerts, create work orders, or trigger email notifications.
+          What-if simulation — inputs here do not affect live equipment telemetry or trigger email alerts.
         </span>
       </div>
 
@@ -585,10 +581,7 @@ function SimulationWorkspace({
       </div>
 
       <p className="text-[12px] text-[var(--text-secondary)]">
-        {inputOriginNote}{' '}
-        {metadataFeatures && metadataFeatures.length > 0
-          ? `Model features: ${metadataFeatures.join(', ')}.`
-          : ''}
+        {inputOriginNote}
       </p>
 
       {/* Main Two-Column V4.1 Grid: Sensor Inputs (left) & Simulated Results (right) */}
@@ -599,9 +592,6 @@ function SimulationWorkspace({
             <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
               Sensor inputs
             </h3>
-            <span className="text-[11px] font-mono text-[var(--text-secondary)]">
-              Debounced ({SIMULATION_DEBOUNCE_MS}ms)
-            </span>
           </div>
 
           <div className="space-y-4">
@@ -626,9 +616,6 @@ function SimulationWorkspace({
                         ({spec.unit})
                       </span>
                     </label>
-                    <span className="text-[11px] text-[var(--text-secondary)]">
-                      {spec.description}
-                    </span>
                   </div>
 
                   <div className="flex items-center gap-3">
@@ -796,7 +783,7 @@ function SimulationWorkspace({
           {activePrediction?.signals && (
             <div className="border-t border-[var(--border-default)] pt-4 space-y-3">
               <h4 className="text-[13px] font-semibold text-[var(--text-primary)]">
-                Technical signal diagnostics ({resultStale ? 'stale previous result' : 'hypothetical simulation'})
+                Technical signal diagnostics
               </h4>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[12px]">
@@ -806,7 +793,7 @@ function SimulationWorkspace({
                     {(activePrediction.signals.xgboost.probability * 100).toFixed(1)}%
                   </span>
                   <span className="block text-[11px] text-[var(--text-secondary)]">
-                    {activePrediction.signals.xgboost.triggered ? 'Triggered' : 'Below threshold'} (uncalibrated)
+                    {activePrediction.signals.xgboost.triggered ? 'Triggered' : 'Below threshold'}
                   </span>
                 </div>
 
@@ -872,13 +859,6 @@ export function EquipmentSimulation(): React.ReactElement {
   const normalizedModelKey = equipment ? normalizeModelLookupKey(equipment.type) : '';
   const modelStatusEntry = normalizedModelKey ? mlStatus?.models?.[normalizedModelKey] : undefined;
 
-  const { data: metadata } = useQuery({
-    queryKey: ['mlMetadata', normalizedModelKey],
-    queryFn: ({ signal }) => fetchModelMetadata(normalizedModelKey, signal),
-    enabled: Boolean(normalizedModelKey && modelStatusEntry?.available),
-    staleTime: 60_000,
-  });
-
   const { data: latestReading, refetch: refetchLatest } = useQuery({
     queryKey: ['simulationSeedReading', id],
     queryFn: ({ signal }) => fetchCurrentReadings(id!, signal),
@@ -937,7 +917,6 @@ export function EquipmentSimulation(): React.ReactElement {
       modelStatusLoading={statusLoading}
       modelStatusError={statusError}
       onRetryStatus={() => refetchStatus()}
-      metadataFeatures={metadata?.metadata?.features}
       latestReading={latestReading}
       onRefreshReadings={refetchLatest}
     />

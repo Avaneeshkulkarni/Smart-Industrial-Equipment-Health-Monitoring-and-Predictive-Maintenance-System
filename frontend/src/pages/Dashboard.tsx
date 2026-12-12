@@ -191,7 +191,7 @@ export function Dashboard(): React.ReactElement {
                 Current fleet condition distribution
               </h2>
               <p className="text-[13px] leading-5 text-[var(--text-secondary)]">
-                Authoritative snapshot across returned equipment · Historical condition trends unavailable from backend API
+                Live condition summary across fleet
               </p>
             </div>
             {hasData && summary.total > 0 && (
@@ -423,10 +423,8 @@ export function Dashboard(): React.ReactElement {
 
         {hasData && summary.total > 0 && (
           <p className="text-[13px] text-[var(--text-secondary)]">
-            Showing {displayedRows.length} of {summary.total} assets ·{' '}
-            {error
-              ? 'Last known cached snapshot (background refresh failed)'
-              : 'Snapshot from backend API (last reading timestamps unavailable on list endpoint)'}
+            Showing {displayedRows.length} of {summary.total} assets
+            {error ? ' · Refresh failed, showing cached data' : ''}
           </p>
         )}
       </section>
