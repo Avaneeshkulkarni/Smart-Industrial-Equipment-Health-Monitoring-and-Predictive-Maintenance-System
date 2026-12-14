@@ -248,6 +248,10 @@ def main() -> int:
                 bool(pred.get("available")) == expected_avail,
                 f"{tname} prediction available mismatch: {pred}",
             )
+            _require(
+                pred.get("faultPredictions") == [] and pred.get("faultDiagnosisSupported") is False,
+                f"{tname} must not emit fabricated faultPredictions: {pred.get('faultPredictions')}",
+            )
             print(
                 f"[PASS] {tname} ({eid}): window=24H rows={len(rds)} range={min_ts.strftime('%H:%M')}..{max_ts.strftime('%H:%M')}Z "
                 f"capped={len(rds)==500}, available={pred.get('available')}, health={pred.get('healthScore')}"
@@ -295,6 +299,11 @@ def main() -> int:
             _require(
                 st_c == 200 and res_c["rowCount"] == 525 and res_c["returnedRows"] == 500 and res_c["truncated"] is True,
                 f"Unexpected CSV response for {tname}: {st_c}",
+            )
+            _require(
+                res_c["prediction"].get("faultPredictions") == []
+                and res_c["prediction"].get("faultDiagnosisSupported") is False,
+                f"CSV prediction must not emit fabricated faultPredictions for {tname}: {res_c['prediction'].get('faultPredictions')}",
             )
             print(f"[PASS] POST /api/ml/predict-csv ({tname}): rowCount={res_c['rowCount']}, returned={res_c['returnedRows']}, failures={res_c['predictedFailures']}")
 

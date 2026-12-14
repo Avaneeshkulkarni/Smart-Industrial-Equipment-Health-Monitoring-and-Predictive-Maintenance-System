@@ -198,15 +198,15 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
         </div>
       </div>
 
-      {/* Heuristic Component Breakdown (explicitly labeled non-probabilistic) */}
-      {sortedFaults.length > 0 && (
+      {/* Fault Mode Diagnosis (withheld when models are binary failure / anomaly predictors) */}
+      {sortedFaults.length > 0 ? (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-[13px] font-medium text-[var(--text-primary)]">
               Failure mode breakdown
             </h4>
             <span className="text-[11px] text-[var(--text-secondary)]">
-              Estimated contributions
+              Model-attributed probabilities
             </span>
           </div>
           <div className="space-y-2">
@@ -222,7 +222,7 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
                       {fault.failureMode}
                     </span>
                     <span className="font-mono text-[12px] tabular-nums text-[var(--text-secondary)]">
-                      Index {weightPct}%
+                      {weightPct}%
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full bg-[var(--border-default)] overflow-hidden">
@@ -233,13 +233,32 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
                       aria-valuenow={weightPct}
                       aria-valuemin={0}
                       aria-valuemax={100}
-                      aria-label={`${fault.failureMode} heuristic weight index: ${weightPct}%`}
+                      aria-label={`${fault.failureMode} probability: ${weightPct}%`}
                     />
                   </div>
                 </div>
               );
             })}
           </div>
+        </div>
+      ) : (
+        <div
+          role="status"
+          className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 space-y-1"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-[13px] font-medium text-[var(--text-primary)]">
+              Fault mode diagnosis
+            </h4>
+            <span className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+              <Info size={11} aria-hidden="true" />
+              Unavailable
+            </span>
+          </div>
+          <p className="text-[12px] text-[var(--text-secondary)]">
+            {prediction.faultDiagnosisMessage ||
+              'Active models predict overall binary failure risk and anomaly deviation only; no validated multi-class fault classifier is available to distinguish specific failure modes.'}
+          </p>
         </div>
       )}
     </Card>

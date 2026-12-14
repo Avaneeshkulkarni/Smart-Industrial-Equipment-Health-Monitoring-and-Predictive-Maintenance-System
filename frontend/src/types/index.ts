@@ -144,6 +144,8 @@ export interface Prediction {
   riskScore: number;           // 0–100
   predictionConfidence: number; // 0–1
   faultPredictions: FaultPrediction[];
+  faultDiagnosisSupported?: boolean;
+  faultDiagnosisMessage?: string;
   rul: RULPrediction;
   isRealModel?: boolean;
   modelArtifact?: string;

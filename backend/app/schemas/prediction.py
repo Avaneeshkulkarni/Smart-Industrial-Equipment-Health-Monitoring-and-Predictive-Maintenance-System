@@ -4,7 +4,7 @@ Enhanced to carry genuine multi-signal machine learning outputs.
 """
 
 from typing import Optional, Any, Dict
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class FaultPredictionSchema(BaseModel):
@@ -31,7 +31,9 @@ class PredictionSchema(BaseModel):
     anomalyScore: float
     riskScore: float
     predictionConfidence: float
-    faultPredictions: list[FaultPredictionSchema]
+    faultPredictions: list[FaultPredictionSchema] = Field(default_factory=list)
+    faultDiagnosisSupported: bool = False
+    faultDiagnosisMessage: Optional[str] = None
     rul: RULPredictionSchema
     isRealModel: bool = True
     modelArtifact: Optional[str] = None

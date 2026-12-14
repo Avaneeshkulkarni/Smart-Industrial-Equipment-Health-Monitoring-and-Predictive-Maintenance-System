@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.equipment import Equipment as EquipmentModel
 from app.models.sensor import SensorReading as SensorModel
-from app.api.predictions import _generate_fault_breakdown, _compute_rul_from_health
+from app.api.predictions import FAULT_DIAGNOSIS_UNAVAILABLE_MSG, _compute_rul_from_health
 from app.services.alert_notifier import evaluate_equipment_by_id_bg
 from app.services.ml_inference import ml_registry, _classify_health_status
 
@@ -437,7 +437,6 @@ async def predict_csv(
 
     first_meta = batch_results[0].get("modelMetadata", {})
     accuracy = float(first_meta.get("accuracy", 0.95))
-    faults = _generate_fault_breakdown(norm_type, {"signals": agg_signals})
     rul = _compute_rul_from_health("CSV-DATASET", avg_health_score, accuracy)
     agg_health_status = _classify_health_status(avg_health_score)
     decision_summary = (
@@ -452,7 +451,9 @@ async def predict_csv(
         "anomalyScore": round(avg_anomaly_risk / 100.0, 3),
         "riskScore": round(100.0 - avg_health_score, 1),
         "predictionConfidence": round(accuracy, 2),
-        "faultPredictions": [f.model_dump() for f in faults],
+        "faultPredictions": [],
+        "faultDiagnosisSupported": False,
+        "faultDiagnosisMessage": FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
         "rul": rul.model_dump(),
         "isRealModel": True,
         "modelArtifact": f"{norm_type} model artifact ({uploaded_filename})",

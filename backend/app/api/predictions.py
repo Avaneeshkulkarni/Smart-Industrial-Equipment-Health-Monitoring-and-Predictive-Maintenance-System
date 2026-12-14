@@ -17,12 +17,16 @@ from app.models.prediction import Prediction as PredictionModel
 from app.schemas.prediction import (
     PredictionSchema,
     RULPredictionSchema,
-    FaultPredictionSchema,
 )
 from app.services.alert_notifier import evaluate_equipment_by_id_bg
 from app.services.ml_inference import ml_registry
 
 router = APIRouter(prefix="/api/equipment", tags=["predictions"])
+
+FAULT_DIAGNOSIS_UNAVAILABLE_MSG = (
+    "Active models predict overall binary failure risk and anomaly deviation only; "
+    "no validated multi-class fault classifier is available to attribute risk to specific failure modes."
+)
 
 
 def _extract_telemetry_for_equipment(equipment_id: str, db: Session, equipment) -> tuple[dict, list[dict]]:
@@ -57,83 +61,6 @@ def _extract_telemetry_for_equipment(equipment_id: str, db: Session, equipment) 
         "hours_since_maintenance": float(equipment.operating_hours if equipment else 120.0),
     }
     return current, history
-
-
-def _generate_fault_breakdown(equipment_type: str, result: dict) -> list[FaultPredictionSchema]:
-    """Computes realistic failure mode probabilities aligned with genuine model signals."""
-    xgb_p = result["signals"]["xgboost"]["probability"]
-    iso_p = result["signals"]["isolationForest"]["anomalyRisk"] / 100.0
-    lstm_p = result["signals"]["lstm"]["probability"]
-
-    if equipment_type == "cnc_machine":
-        return [
-            FaultPredictionSchema(
-                failureMode="Spindle Bearing Wear",
-                probability=round(min(0.99, max(0.02, 0.5 * xgb_p + 0.3 * iso_p + 0.2 * lstm_p)), 3),
-                confidenceInterval=[0.85, 0.95],
-            ),
-            FaultPredictionSchema(
-                failureMode="Tool Cutting Edge Degradation",
-                probability=round(min(0.99, max(0.01, 0.3 * xgb_p + 0.5 * lstm_p + 0.2 * iso_p)), 3),
-                confidenceInterval=[0.80, 0.92],
-            ),
-            FaultPredictionSchema(
-                failureMode="Mechanical Chatter Resonance",
-                probability=round(min(0.99, max(0.01, 0.6 * iso_p + 0.4 * xgb_p)), 3),
-                confidenceInterval=[0.78, 0.90],
-            ),
-            FaultPredictionSchema(
-                failureMode="Thermal Spindle Drift",
-                probability=round(min(0.99, max(0.01, 0.4 * lstm_p + 0.3 * xgb_p + 0.3 * iso_p)), 3),
-                confidenceInterval=[0.82, 0.93],
-            ),
-        ]
-    elif equipment_type == "compressor":
-        return [
-            FaultPredictionSchema(
-                failureMode="Discharge Valve Leakage",
-                probability=round(min(0.99, max(0.02, 0.55 * xgb_p + 0.30 * lstm_p + 0.15 * iso_p)), 3),
-                confidenceInterval=[0.86, 0.96],
-            ),
-            FaultPredictionSchema(
-                failureMode="Intercooler Fouling",
-                probability=round(min(0.99, max(0.01, 0.40 * lstm_p + 0.35 * xgb_p + 0.25 * iso_p)), 3),
-                confidenceInterval=[0.82, 0.93],
-            ),
-            FaultPredictionSchema(
-                failureMode="Bearing Overheat & Lubrication Breakdown",
-                probability=round(min(0.99, max(0.01, 0.60 * iso_p + 0.40 * xgb_p)), 3),
-                confidenceInterval=[0.80, 0.92],
-            ),
-            FaultPredictionSchema(
-                failureMode="Pneumatic Ring / Seal Wear",
-                probability=round(min(0.99, max(0.01, 0.45 * xgb_p + 0.45 * lstm_p + 0.10 * iso_p)), 3),
-                confidenceInterval=[0.84, 0.94],
-            ),
-        ]
-    else:  # pump
-        return [
-            FaultPredictionSchema(
-                failureMode="Impeller Cavitation",
-                probability=round(min(0.99, max(0.02, 0.60 * xgb_p + 0.25 * iso_p + 0.15 * lstm_p)), 3),
-                confidenceInterval=[0.88, 0.97],
-            ),
-            FaultPredictionSchema(
-                failureMode="Mechanical Seal Failure",
-                probability=round(min(0.99, max(0.01, 0.40 * xgb_p + 0.40 * lstm_p + 0.20 * iso_p)), 3),
-                confidenceInterval=[0.83, 0.94],
-            ),
-            FaultPredictionSchema(
-                failureMode="Bearing Misalignment / Degradation",
-                probability=round(min(0.99, max(0.01, 0.55 * iso_p + 0.35 * xgb_p + 0.10 * lstm_p)), 3),
-                confidenceInterval=[0.80, 0.91],
-            ),
-            FaultPredictionSchema(
-                failureMode="Flow Recirculation & Blockage",
-                probability=round(min(0.99, max(0.01, 0.35 * lstm_p + 0.35 * xgb_p + 0.30 * iso_p)), 3),
-                confidenceInterval=[0.82, 0.92],
-            ),
-        ]
 
 
 def _compute_rul_from_health(equipment_id: str, health_score: float, confidence: float) -> RULPredictionSchema:
@@ -176,7 +103,8 @@ def get_predictions(
         try:
             result = ml_registry.predict(norm_type, current_telemetry, history=history)
             accuracy = float(result.get("modelMetadata", {}).get("accuracy", 0.95))
-            faults = _generate_fault_breakdown(norm_type, result)
+            faults = result.get("faultPredictions") or []
+            fault_diag_supported = bool(faults)
             rul = _compute_rul_from_health(equipment_id, result["healthScore"], accuracy)
 
             if background_tasks is not None:
@@ -191,6 +119,8 @@ def get_predictions(
                 riskScore=round(100.0 - result["healthScore"], 1),
                 predictionConfidence=round(accuracy, 2),
                 faultPredictions=faults,
+                faultDiagnosisSupported=fault_diag_supported,
+                faultDiagnosisMessage=None if fault_diag_supported else FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
                 rul=rul,
                 isRealModel=True,
                 modelArtifact=f"{norm_type} model artifact",
@@ -218,7 +148,9 @@ def get_predictions(
         anomalyScore=row.anomaly_score,
         riskScore=row.risk_score,
         predictionConfidence=row.prediction_confidence,
-        faultPredictions=row.fault_predictions,
+        faultPredictions=[],
+        faultDiagnosisSupported=False,
+        faultDiagnosisMessage=FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
         rul=row.rul,
         isRealModel=False,
         available=False,
