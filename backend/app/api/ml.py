@@ -43,6 +43,19 @@ REQUIRED_CSV_COLUMNS = [
     "operating_mode",
 ]
 MAX_CSV_RESPONSE_ROWS = 500
+UNSUPPORTED_FAULT_DIAGNOSIS_FIELDS = (
+    "faultPredictions",
+    "faultDiagnosisSupported",
+    "faultDiagnosisMessage",
+)
+
+
+def _sanitize_direct_inference_result(raw_result: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a shallow copy with unsupported fault diagnosis fields stripped."""
+    sanitized = dict(raw_result)
+    for field in UNSUPPORTED_FAULT_DIAGNOSIS_FIELDS:
+        sanitized.pop(field, None)
+    return sanitized
 
 
 class EquipmentTelemetryInput(BaseModel):
@@ -96,7 +109,8 @@ def predict_equipment(equipment_type: str, input_data: EquipmentTelemetryInput):
     }
 
     try:
-        result = ml_registry.predict(norm_type, telemetry, history=input_data.history)
+        raw_result = ml_registry.predict(norm_type, telemetry, history=input_data.history)
+        result = _sanitize_direct_inference_result(raw_result)
         result["equipmentType"] = norm_type
         result["available"] = True
         return result
@@ -275,7 +289,8 @@ def get_equipment_live_inference(
     }
 
     try:
-        result = ml_registry.predict(norm_type, telemetry)
+        raw_result = ml_registry.predict(norm_type, telemetry)
+        result = _sanitize_direct_inference_result(raw_result)
         result["available"] = True
         result["equipmentId"] = equipment.id
         result["equipmentName"] = equipment.name

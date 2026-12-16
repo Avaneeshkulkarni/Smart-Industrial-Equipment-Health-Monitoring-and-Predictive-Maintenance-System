@@ -126,8 +126,6 @@ def get_predictions(
                     "brierScore": meta.get("brierScore"),
                     "calibrationCurve": meta.get("calibrationCurve"),
                 }
-                faults = result.get("faultPredictions") or []
-                fault_diag_supported = bool(faults)
                 rul = _compute_rul_from_health(equipment_id, result["healthScore"], confidence=None)
 
                 if background_tasks is not None:
@@ -143,9 +141,9 @@ def get_predictions(
                     predictionConfidence=prediction_confidence,
                     uncertaintyEstimate=uncertainty,
                     modelEvaluation=model_evaluation,
-                    faultPredictions=faults,
-                    faultDiagnosisSupported=fault_diag_supported,
-                    faultDiagnosisMessage=None if fault_diag_supported else FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
+                    faultPredictions=[],
+                    faultDiagnosisSupported=False,
+                    faultDiagnosisMessage=FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
                     rul=rul,
                     isRealModel=True,
                     modelArtifact=f"{norm_type} model artifact",

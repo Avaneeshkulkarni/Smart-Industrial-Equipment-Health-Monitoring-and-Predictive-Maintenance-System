@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = path.resolve(__dirname, '..');
-const { createJiti } = await import(path.join(FRONTEND_DIR, 'node_modules/jiti/lib/jiti.mjs'));
-const jiti = createJiti(import.meta.url);
+const { createJiti } = await import(pathToFileURL(path.join(FRONTEND_DIR, 'node_modules/jiti/lib/jiti.mjs')).href);
+const jiti = createJiti(import.meta.url, { jsx: true });
 
+const React = (await import(pathToFileURL(path.join(FRONTEND_DIR, 'node_modules/react/index.js')).href)).default;
+const ReactDOMServer = await import(pathToFileURL(path.join(FRONTEND_DIR, 'node_modules/react-dom/server.js')).href);
 const csvMod = await jiti.import(path.join(FRONTEND_DIR, 'src/utils/csvValidation.ts'));
 const errMod = await jiti.import(path.join(FRONTEND_DIR, 'src/utils/errorSanitizer.ts'));
+const { PredictionPanel } = await jiti.import(path.join(FRONTEND_DIR, 'src/components/shared/PredictionPanel.tsx'));
 
 const {
   validateCsvFileBeforeUpload,
@@ -221,6 +224,140 @@ await test('CSV Export Final-3: Neutralizes leading newlines and whitespace befo
   assert.equal(serializeCsvCell(0), '0');
   assert.equal(serializeCsvCell(-99.5), '-99.5');
   assert.equal(serializeCsvCell('  plain text'), '  plain text');
+});
+
+function makeBasePrediction(overrides = {}) {
+  return {
+    equipmentId: 'PMP-001',
+    timestamp: '2026-10-18T10:00:00Z',
+    anomalyScore: 0.15,
+    riskScore: 18.5,
+    predictionConfidence: 0.95,
+    faultPredictions: [],
+    faultDiagnosisSupported: false,
+    faultDiagnosisMessage:
+      'Active models predict overall binary failure risk and anomaly deviation only; no validated multi-class fault classifier is available to attribute risk to specific failure modes.',
+    rul: {
+      equipmentId: 'PMP-001',
+      estimatedDays: 90,
+      confidenceLevel: 0.95,
+      lowerBound: 72,
+      upperBound: 112,
+      basisParameters: ['vibration_rms'],
+      timestamp: '2026-10-18T10:00:00Z',
+    },
+    isRealModel: true,
+    available: true,
+    healthScore: 81.5,
+    healthStatus: 'Healthy',
+    ...overrides,
+  };
+}
+
+function renderPanel(prediction) {
+  return ReactDOMServer.renderToStaticMarkup(React.createElement(PredictionPanel, { prediction }));
+}
+
+await test('PredictionPanel: withholds fault bars when faultDiagnosisSupported is missing, false, or invalid', () => {
+  const validFakeFaults = [{ failureMode: 'Bearing Wear', probability: 0.65, confidenceInterval: [0.5, 0.8] }];
+  for (const supportIndicator of [undefined, false, null, 'true', 1, {}]) {
+    const pred = makeBasePrediction({
+      faultPredictions: validFakeFaults,
+      faultDiagnosisSupported: supportIndicator,
+    });
+    const html = renderPanel(pred);
+    assert.ok(!html.includes('Failure mode breakdown'), `Rendered breakdown for support=${String(supportIndicator)}`);
+    assert.ok(!html.includes('role="progressbar"'), `Rendered progressbar for support=${String(supportIndicator)}`);
+    assert.ok(!html.includes('Bearing Wear'), `Leaked fault mode for support=${String(supportIndicator)}`);
+    assert.ok(html.includes('Fault mode diagnosis'), 'Missing unavailable heading');
+    assert.ok(html.includes('Unavailable'), 'Missing Unavailable badge');
+  }
+});
+
+await test('PredictionPanel: rejects invalid probabilities, null/empty entries, and non-array faultPredictions without crashing', () => {
+  const nonArrayCases = [null, undefined, 'invalid', 123, { failureMode: 'Leak', probability: 0.5 }];
+  for (const badArray of nonArrayCases) {
+    const html = renderPanel(
+      makeBasePrediction({
+        faultDiagnosisSupported: true,
+        faultPredictions: badArray,
+      }),
+    );
+    assert.ok(!html.includes('Failure mode breakdown'));
+    assert.ok(!html.includes('role="progressbar"'));
+    assert.ok(html.includes('Fault mode diagnosis'));
+    assert.ok(html.includes('Unavailable'));
+  }
+
+  const invalidEntries = [
+    null,
+    undefined,
+    'not-an-object',
+    { failureMode: '', probability: 0.5, confidenceInterval: [0.4, 0.6] },
+    { failureMode: '   ', probability: 0.5, confidenceInterval: [0.4, 0.6] },
+    { probability: 0.5, confidenceInterval: [0.4, 0.6] },
+    { failureMode: 123, probability: 0.5, confidenceInterval: [0.4, 0.6] },
+    { failureMode: 'Negative Prob', probability: -0.1, confidenceInterval: [0, 0.1] },
+    { failureMode: 'Over 1 Prob', probability: 1.01, confidenceInterval: [0.9, 1.0] },
+    { failureMode: 'Percent Prob', probability: 75, confidenceInterval: [0.7, 0.8] },
+    { failureMode: 'NaN Prob', probability: Number.NaN, confidenceInterval: [0, 1] },
+    { failureMode: 'Inf Prob', probability: Number.POSITIVE_INFINITY, confidenceInterval: [0, 1] },
+    { failureMode: 'Neg Inf Prob', probability: Number.NEGATIVE_INFINITY, confidenceInterval: [0, 1] },
+    { failureMode: 'String Prob', probability: '0.5', confidenceInterval: [0.4, 0.6] },
+    { failureMode: 'Null Prob', probability: null, confidenceInterval: [0.4, 0.6] },
+  ];
+
+  // Supported diagnosis with only invalid entries -> falls back to unavailable state
+  const htmlAllInvalid = renderPanel(
+    makeBasePrediction({
+      faultDiagnosisSupported: true,
+      faultPredictions: invalidEntries,
+    }),
+  );
+  assert.ok(!htmlAllInvalid.includes('Failure mode breakdown'));
+  assert.ok(!htmlAllInvalid.includes('role="progressbar"'));
+  assert.ok(htmlAllInvalid.includes('Fault mode diagnosis'));
+  assert.ok(htmlAllInvalid.includes('Unavailable'));
+
+  // Supported diagnosis with empty array -> falls back to unavailable state
+  const htmlEmpty = renderPanel(
+    makeBasePrediction({
+      faultDiagnosisSupported: true,
+      faultPredictions: [],
+    }),
+  );
+  assert.ok(!htmlEmpty.includes('Failure mode breakdown'));
+  assert.ok(htmlEmpty.includes('Unavailable'));
+
+  // Supported diagnosis with valid entries mixed with invalid entries -> renders only valid sorted entries
+  const htmlValid = renderPanel(
+    makeBasePrediction({
+      faultDiagnosisSupported: true,
+      faultPredictions: [
+        ...invalidEntries,
+        { failureMode: 'Seal Degradation', probability: 0.25, confidenceInterval: [0.15, 0.35] },
+        { failureMode: 'Cavitation', probability: 0.8, confidenceInterval: [0.7, 0.9] },
+      ],
+    }),
+  );
+  assert.ok(htmlValid.includes('Failure mode breakdown'));
+  assert.ok(htmlValid.includes('Cavitation'));
+  assert.ok(htmlValid.includes('80%'));
+  assert.ok(htmlValid.includes('Seal Degradation'));
+  assert.ok(htmlValid.includes('25%'));
+  assert.ok(htmlValid.indexOf('Cavitation') < htmlValid.indexOf('Seal Degradation'));
+  for (const rejectedLabel of [
+    'Negative Prob',
+    'Over 1 Prob',
+    'Percent Prob',
+    'NaN Prob',
+    'Inf Prob',
+    'Neg Inf Prob',
+    'String Prob',
+    'Null Prob',
+  ]) {
+    assert.ok(!htmlValid.includes(rejectedLabel), `Invalid entry ${rejectedLabel} rendered`);
+  }
 });
 
 console.log(`\nUnit Test Summary: ${passed}/${total} tests passed.`);

@@ -367,8 +367,8 @@ await assertPortFree(PREVIEW_PORT);
 await assertPortFree(CDP_PORT);
 
 execFileSync(
-  'npx',
-  ['vite', 'build', '--outDir', FIXTURE_DIST_DIR, '--emptyOutDir'],
+  process.execPath,
+  [path.join(FRONTEND_DIR, 'node_modules/vite/bin/vite.js'), 'build', '--outDir', FIXTURE_DIST_DIR, '--emptyOutDir'],
   {
     cwd: FRONTEND_DIR,
     env: { ...process.env, VITE_API_BASE_URL: FIXTURE_API_BASE_URL },

@@ -25,6 +25,7 @@ from app.models.equipment import Equipment  # noqa: E402
 from app.models.prediction import Prediction  # noqa: E402
 from app.models.sensor import SensorReading  # noqa: E402
 from app.services import alert_notifier  # noqa: E402
+from app.services.ml_inference import ml_registry  # noqa: E402
 
 
 class SimpleResponse:
@@ -212,9 +213,122 @@ def run_tests() -> None:
                 f"{eid} ({etype}) returned non-empty faultPredictions: {payload['faultPredictions']}"
             )
             assert payload["faultDiagnosisSupported"] is False
-            assert isinstance(payload["faultDiagnosisMessage"], str) and len(payload["faultDiagnosisMessage"]) > 0
+            assert payload["faultDiagnosisMessage"] == predictions_api.FAULT_DIAGNOSIS_UNAVAILABLE_MSG
             expected_available = etype != "electric_motor"
             assert payload["available"] is expected_available
+
+        # Verify normal direct inference endpoints never emit fault diagnosis fields
+        direct_sample = {
+            "vibration_rms": 3.5,
+            "temperature_motor": 68.0,
+            "current_phase_avg": 18.0,
+            "pressure_level": 7.1,
+            "rpm": 1750.0,
+            "ambient_temp": 24.0,
+            "hours_since_maintenance": 240.0,
+        }
+        for eid, _, etype, _ in machines[:4]:
+            direct_res = client.request(
+                "POST",
+                f"/api/ml/predict/{etype}",
+                body=json.dumps(direct_sample).encode("utf-8"),
+                headers=[(b"content-type", b"application/json")],
+            )
+            assert direct_res.status_code == 200, f"POST /api/ml/predict/{etype} failed: {direct_res.text}"
+            direct_payload = direct_res.json()
+            for forbidden in ("faultPredictions", "faultDiagnosisSupported", "faultDiagnosisMessage"):
+                assert forbidden not in direct_payload, f"{etype} direct predict leaked {forbidden}"
+
+            with patch.object(alert_notifier, "SessionLocal", TestingSession):
+                live_res = client.get(f"/api/ml/equipment/{eid}/inference")
+            assert live_res.status_code == 200, f"GET /api/ml/equipment/{eid}/inference failed: {live_res.text}"
+            live_payload = live_res.json()
+            for forbidden in ("faultPredictions", "faultDiagnosisSupported", "faultDiagnosisMessage"):
+                assert forbidden not in live_payload, f"{eid} live inference leaked {forbidden}"
+
+        # Mocked regression test: unexpected fault diagnosis fields from ml_registry.predict
+        # must be suppressed/normalized without mutating the original inference dict or
+        # altering unrelated inference outputs across all 4 active equipment types.
+        unexpected_raw_result = {
+            "healthScore": 72.5,
+            "healthStatus": "Warning",
+            "predictedFailure": 1,
+            "decisionRule": "Mocked Decision Rule",
+            "anomalyWarning": False,
+            "temporalWarning": False,
+            "signals": {
+                "xgboost": {"probability": 0.42, "riskScore": 42.0, "threshold": 0.4, "triggered": True},
+                "isolationForest": {"anomalyRisk": 18.0, "threshold": 70.0, "triggered": False},
+                "lstm": {"probability": 0.25, "threshold": 0.6, "triggered": False},
+            },
+            "formula": "100 - (0.60 * xgb_risk) - (0.40 * anomaly_risk)",
+            "modelMetadata": {"accuracy": 0.94},
+            "faultPredictions": [
+                {"failureMode": "Fabricated Bearing Fault", "probability": 0.77, "confidenceInterval": [0.65, 0.89]}
+            ],
+            "faultDiagnosisSupported": True,
+            "faultDiagnosisMessage": "Fabricated supported message",
+        }
+        original_keys = set(unexpected_raw_result.keys())
+
+        with patch.object(ml_registry, "predict", return_value=unexpected_raw_result):
+            for eid, _, etype, _ in machines[:4]:
+                with patch.object(alert_notifier, "SessionLocal", TestingSession):
+                    pred_res = client.get(f"/api/equipment/{eid}/predictions")
+                assert pred_res.status_code == 200
+                pred_payload = pred_res.json()
+                assert pred_payload["faultPredictions"] == []
+                assert pred_payload["faultDiagnosisSupported"] is False
+                assert pred_payload["faultDiagnosisMessage"] == predictions_api.FAULT_DIAGNOSIS_UNAVAILABLE_MSG
+                assert pred_payload["healthScore"] == 72.5
+                assert pred_payload["healthStatus"] == "Warning"
+                assert pred_payload["decisionRule"] == "Mocked Decision Rule"
+                assert pred_payload["signals"] == unexpected_raw_result["signals"]
+                assert pred_payload["formula"] == unexpected_raw_result["formula"]
+                assert pred_payload["available"] is True
+                assert pred_payload["isRealModel"] is True
+
+                direct_res = client.request(
+                    "POST",
+                    f"/api/ml/predict/{etype}",
+                    body=json.dumps(direct_sample).encode("utf-8"),
+                    headers=[(b"content-type", b"application/json")],
+                )
+                assert direct_res.status_code == 200
+                direct_payload = direct_res.json()
+                for forbidden in ("faultPredictions", "faultDiagnosisSupported", "faultDiagnosisMessage"):
+                    assert forbidden not in direct_payload
+                assert direct_payload["healthScore"] == 72.5
+                assert direct_payload["healthStatus"] == "Warning"
+                assert direct_payload["predictedFailure"] == 1
+                assert direct_payload["decisionRule"] == "Mocked Decision Rule"
+                assert direct_payload["signals"] == unexpected_raw_result["signals"]
+                assert direct_payload["formula"] == unexpected_raw_result["formula"]
+                assert direct_payload["modelMetadata"] == unexpected_raw_result["modelMetadata"]
+                assert direct_payload["equipmentType"] == etype
+                assert direct_payload["available"] is True
+
+                with patch.object(alert_notifier, "SessionLocal", TestingSession):
+                    live_res = client.get(f"/api/ml/equipment/{eid}/inference")
+                assert live_res.status_code == 200
+                live_payload = live_res.json()
+                for forbidden in ("faultPredictions", "faultDiagnosisSupported", "faultDiagnosisMessage"):
+                    assert forbidden not in live_payload
+                assert live_payload["healthScore"] == 72.5
+                assert live_payload["healthStatus"] == "Warning"
+                assert live_payload["predictedFailure"] == 1
+                assert live_payload["decisionRule"] == "Mocked Decision Rule"
+                assert live_payload["signals"] == unexpected_raw_result["signals"]
+                assert live_payload["formula"] == unexpected_raw_result["formula"]
+                assert live_payload["modelMetadata"] == unexpected_raw_result["modelMetadata"]
+                assert live_payload["available"] is True
+                assert live_payload["equipmentId"] == eid
+                assert live_payload["normalizedType"] == etype
+
+                # Original mocked inference dict must not be mutated in place
+                assert set(unexpected_raw_result.keys()) == original_keys
+                assert unexpected_raw_result["faultDiagnosisSupported"] is True
+                assert len(unexpected_raw_result["faultPredictions"]) == 1
 
         csv_body = (
             "vibration_rms,temperature_motor,current_phase_avg,pressure_level,"
@@ -230,7 +344,7 @@ def run_tests() -> None:
                 f"CSV {etype} returned non-empty faultPredictions: {pred['faultPredictions']}"
             )
             assert pred["faultDiagnosisSupported"] is False
-            assert isinstance(pred["faultDiagnosisMessage"], str) and len(pred["faultDiagnosisMessage"]) > 0
+            assert pred["faultDiagnosisMessage"] == predictions_api.FAULT_DIAGNOSIS_UNAVAILABLE_MSG
 
         app.dependency_overrides.clear()
         engine.dispose()

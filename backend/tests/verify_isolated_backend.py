@@ -141,7 +141,8 @@ def main() -> int:
     )
 
     # Hard environment and SMTP socket isolation BEFORE importing app.*
-    expected_db_url = f"sqlite:////{str(isolated_db).lstrip('/')}"
+    expected_db_path = isolated_db.resolve()
+    expected_db_url = f"sqlite:///{expected_db_path.as_posix()}"
     os.environ["DATABASE_URL"] = expected_db_url
     os.environ["ALLOWED_ORIGINS"] = args.allowed_origins
     os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
@@ -176,8 +177,10 @@ def main() -> int:
         from app.database import engine
 
         _require(
-            str(engine.url) == expected_db_url,
-            f"ABORT: Resolved engine.url ({engine.url}) does not match disposable DB ({expected_db_url}).",
+            engine.url.drivername == "sqlite"
+            and bool(engine.url.database)
+            and Path(engine.url.database).resolve() == expected_db_path,
+            f"ABORT: Resolved engine.url ({engine.url}) does not match disposable DB ({expected_db_path}).",
         )
         print(f"[ISOLATION] Verified engine.url = {engine.url}")
 

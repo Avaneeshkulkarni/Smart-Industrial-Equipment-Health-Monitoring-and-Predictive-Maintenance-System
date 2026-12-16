@@ -25,9 +25,24 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
       ? Math.round(prediction.healthScore * 10) / 10
       : null;
 
-  const sortedFaults = [...(prediction.faultPredictions || [])].sort(
-    (a, b) => b.probability - a.probability,
+  const isFaultDiagnosisSupported = prediction.faultDiagnosisSupported === true;
+  const rawFaults =
+    isFaultDiagnosisSupported && Array.isArray(prediction.faultPredictions)
+      ? prediction.faultPredictions
+      : [];
+  const validFaults = rawFaults.filter(
+    (fault) =>
+      Boolean(fault) &&
+      typeof fault === 'object' &&
+      typeof fault.failureMode === 'string' &&
+      fault.failureMode.trim().length > 0 &&
+      typeof fault.probability === 'number' &&
+      Number.isFinite(fault.probability) &&
+      fault.probability >= 0 &&
+      fault.probability <= 1,
   );
+  const sortedFaults = [...validFaults].sort((a, b) => b.probability - a.probability);
+  const canRenderFaultDiagnosis = isFaultDiagnosisSupported && sortedFaults.length > 0;
 
   return (
     <Card className={cn('p-5 space-y-5', className)}>
@@ -239,7 +254,7 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
       </div>
 
       {/* Fault Mode Diagnosis (withheld when models are binary failure / anomaly predictors) */}
-      {sortedFaults.length > 0 ? (
+      {canRenderFaultDiagnosis ? (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-[13px] font-medium text-[var(--text-primary)]">
@@ -250,11 +265,11 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
             </span>
           </div>
           <div className="space-y-2">
-            {sortedFaults.map((fault) => {
+            {sortedFaults.map((fault, idx) => {
               const weightPct = Math.round(fault.probability * 100);
               return (
                 <div
-                  key={fault.failureMode}
+                  key={`${fault.failureMode}-${idx}`}
                   className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-2.5"
                 >
                   <div className="flex items-center justify-between text-[13px] mb-1.5">
@@ -296,8 +311,10 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
             </span>
           </div>
           <p className="text-[12px] text-[var(--text-secondary)]">
-            {prediction.faultDiagnosisMessage ||
-              'Active models predict overall binary failure risk and anomaly deviation only; no validated multi-class fault classifier is available to distinguish specific failure modes.'}
+            {typeof prediction.faultDiagnosisMessage === 'string' &&
+            prediction.faultDiagnosisMessage.trim().length > 0
+              ? prediction.faultDiagnosisMessage
+              : 'Active models predict overall binary failure risk and anomaly deviation only; no validated multi-class fault classifier is available to distinguish specific failure modes.'}
           </p>
         </div>
       )}
