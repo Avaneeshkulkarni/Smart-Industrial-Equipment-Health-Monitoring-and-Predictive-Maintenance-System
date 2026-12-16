@@ -6,7 +6,7 @@ import type { SensorReading } from '../types';
 // honest coverage diagnostics without fabricating data or coercing missing values.
 // =============================================================================
 
-export type TimeWindow = '1H' | '6H' | '24H' | '7D' | '30D';
+export type TimeWindow = '1H' | '6H' | '24H' | '7D' | '30D' | 'ALL';
 
 export const BACKEND_SENSOR_ROW_CAP = 500;
 export const STALE_READING_THRESHOLD_MS = 5 * 60 * 1000;
@@ -17,6 +17,7 @@ export const TIME_WINDOW_OPTIONS: { value: TimeWindow; label: string; shortLabel
   { value: '24H', label: 'Last 24 hours', shortLabel: '24H' },
   { value: '7D', label: 'Last 7 days', shortLabel: '7D' },
   { value: '30D', label: 'Last 30 days', shortLabel: '30D' },
+  { value: 'ALL', label: 'All recorded', shortLabel: 'ALL' },
 ];
 
 export const WINDOW_DURATION_MS: Record<TimeWindow, number> = {
@@ -25,6 +26,7 @@ export const WINDOW_DURATION_MS: Record<TimeWindow, number> = {
   '24H': 24 * 60 * 60 * 1000,
   '7D': 7 * 24 * 60 * 60 * 1000,
   '30D': 30 * 24 * 60 * 60 * 1000,
+  'ALL': Number.POSITIVE_INFINITY,
 };
 
 export interface ParsedTimestamp {
@@ -89,7 +91,7 @@ export function formatTimestampForAxis(ms: number, window: TimeWindow): string {
   }
   const mon = pad2(d.getUTCMonth() + 1);
   const day = pad2(d.getUTCDate());
-  if (window === '7D') {
+  if (window === '7D' || window === 'ALL') {
     return `${mon}/${day} ${hh}:${mm}`;
   }
   return `${mon}/${day}`;

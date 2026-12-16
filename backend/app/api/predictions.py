@@ -7,6 +7,7 @@ Delivers genuine machine learning predictions and health scores for:
 """
 
 from datetime import datetime
+from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -19,6 +20,7 @@ from app.schemas.prediction import (
     RULPredictionSchema,
 )
 from app.services.alert_notifier import evaluate_equipment_by_id_bg
+from app.services.calibration import estimate_uncertainty_from_calibration
 from app.services.ml_inference import ml_registry
 
 router = APIRouter(prefix="/api/equipment", tags=["predictions"])
@@ -63,7 +65,11 @@ def _extract_telemetry_for_equipment(equipment_id: str, db: Session, equipment) 
     return current, history
 
 
-def _compute_rul_from_health(equipment_id: str, health_score: float, confidence: float) -> RULPredictionSchema:
+def _compute_rul_from_health(
+    equipment_id: str,
+    health_score: float,
+    confidence: Optional[float] = None,
+) -> RULPredictionSchema:
     """Computes RUL based on machine learning health score."""
     if health_score >= 90.0:
         est = int(120 + (health_score - 90.0) * 6.0)
@@ -77,7 +83,7 @@ def _compute_rul_from_health(equipment_id: str, health_score: float, confidence:
     return RULPredictionSchema(
         equipmentId=equipment_id,
         estimatedDays=est,
-        confidenceLevel=round(confidence, 2),
+        confidenceLevel=round(confidence, 4) if confidence is not None else None,
         lowerBound=max(1, int(est * 0.8)),
         upperBound=int(est * 1.25),
         basisParameters=["vibration_rms", "temperature_motor", "pressure_level", "operating_hours"],
@@ -97,61 +103,104 @@ def get_predictions(
 
     norm_type = ml_registry.normalize_type(equipment.type)
 
-    # If genuine model exists for this equipment type, run genuine inference!
+    # If genuine model exists for this equipment type, run genuine inference once telemetry exists!
     if ml_registry.is_available(norm_type):
         current_telemetry, history = _extract_telemetry_for_equipment(equipment_id, db, equipment)
-        try:
-            result = ml_registry.predict(norm_type, current_telemetry, history=history)
-            accuracy = float(result.get("modelMetadata", {}).get("accuracy", 0.95))
-            faults = result.get("faultPredictions") or []
-            fault_diag_supported = bool(faults)
-            rul = _compute_rul_from_health(equipment_id, result["healthScore"], accuracy)
-
-            if background_tasks is not None:
-                background_tasks.add_task(
-                    evaluate_equipment_by_id_bg, equipment_id, current_telemetry, result
+        if history:
+            try:
+                result = ml_registry.predict(norm_type, current_telemetry, history=history)
+                meta = result.get("modelMetadata") or {}
+                pred_prob = result.get("probability", result["signals"]["xgboost"]["probability"])
+                uncertainty = estimate_uncertainty_from_calibration(
+                    pred_prob, meta.get("calibrationCurve")
                 )
+                prediction_confidence = (
+                    round(uncertainty["validatedConfidence"], 4) if uncertainty else None
+                )
+                model_evaluation = {
+                    "accuracy": meta.get("accuracy"),
+                    "precision": meta.get("precision"),
+                    "recall": meta.get("recall"),
+                    "f1": meta.get("f1"),
+                    "rocAuc": meta.get("rocAuc"),
+                    "brierScore": meta.get("brierScore"),
+                    "calibrationCurve": meta.get("calibrationCurve"),
+                }
+                faults = result.get("faultPredictions") or []
+                fault_diag_supported = bool(faults)
+                rul = _compute_rul_from_health(equipment_id, result["healthScore"], confidence=None)
 
-            return PredictionSchema(
-                equipmentId=equipment_id,
-                timestamp=datetime.utcnow().isoformat(),
-                anomalyScore=round(result["signals"]["isolationForest"]["anomalyRisk"] / 100.0, 3),
-                riskScore=round(100.0 - result["healthScore"], 1),
-                predictionConfidence=round(accuracy, 2),
-                faultPredictions=faults,
-                faultDiagnosisSupported=fault_diag_supported,
-                faultDiagnosisMessage=None if fault_diag_supported else FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
-                rul=rul,
-                isRealModel=True,
-                modelArtifact=f"{norm_type} model artifact",
-                healthScore=result["healthScore"],
-                healthStatus=result["healthStatus"],
-                decisionRule=result["decisionRule"],
-                signals=result["signals"],
-                formula=result["formula"],
-                available=True,
-            )
-        except Exception as e:
-            print(f"Prediction inference error for {equipment_id}: {e}")
+                if background_tasks is not None:
+                    background_tasks.add_task(
+                        evaluate_equipment_by_id_bg, equipment_id, current_telemetry, result
+                    )
 
-    # Fallback to database row if model unavailable or not ready
+                return PredictionSchema(
+                    equipmentId=equipment_id,
+                    timestamp=datetime.utcnow().isoformat(),
+                    anomalyScore=round(result["signals"]["isolationForest"]["anomalyRisk"] / 100.0, 3),
+                    riskScore=round(100.0 - result["healthScore"], 1),
+                    predictionConfidence=prediction_confidence,
+                    uncertaintyEstimate=uncertainty,
+                    modelEvaluation=model_evaluation,
+                    faultPredictions=faults,
+                    faultDiagnosisSupported=fault_diag_supported,
+                    faultDiagnosisMessage=None if fault_diag_supported else FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
+                    rul=rul,
+                    isRealModel=True,
+                    modelArtifact=f"{norm_type} model artifact",
+                    healthScore=result["healthScore"],
+                    healthStatus=result["healthStatus"],
+                    decisionRule=result["decisionRule"],
+                    signals=result["signals"],
+                    formula=result["formula"],
+                    available=True,
+                )
+            except Exception as e:
+                print(f"Prediction inference error for {equipment_id}: {e}")
+
+    # Fallback to database row if model unavailable or awaiting telemetry
     row = db.query(PredictionModel).filter(PredictionModel.equipment_id == equipment_id).first()
     if not row:
-        raise HTTPException(status_code=404, detail="Prediction not found")
+        return PredictionSchema(
+            equipmentId=equipment_id,
+            timestamp=datetime.utcnow().isoformat(),
+            anomalyScore=None,
+            riskScore=None,
+            predictionConfidence=None,
+            uncertaintyEstimate=None,
+            modelEvaluation=None,
+            faultPredictions=[],
+            faultDiagnosisSupported=False,
+            faultDiagnosisMessage=FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
+            rul=None,
+            isRealModel=False,
+            available=False,
+            message=(
+                "No telemetry readings recorded yet. Connect a live sensor or upload a dataset to generate predictions."
+                if ml_registry.is_available(norm_type)
+                else f"No real model artifact available on disk for {equipment.type}."
+            ),
+        )
 
     is_disabled = (norm_type == "robotic_arm")
     reason_msg = "Robotic arm model inference temporarily disabled per configuration." if is_disabled else f"No real model artifact available on disk for {equipment.type}."
+    fallback_rul = dict(row.rul) if isinstance(row.rul, dict) else row.rul
+    if isinstance(fallback_rul, dict):
+        fallback_rul["confidenceLevel"] = None
 
     return PredictionSchema(
         equipmentId=row.equipment_id,
         timestamp=row.timestamp,
         anomalyScore=row.anomaly_score,
         riskScore=row.risk_score,
-        predictionConfidence=row.prediction_confidence,
+        predictionConfidence=None,
+        uncertaintyEstimate=None,
+        modelEvaluation=None,
         faultPredictions=[],
         faultDiagnosisSupported=False,
         faultDiagnosisMessage=FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
-        rul=row.rul,
+        rul=fallback_rul,
         isRealModel=False,
         available=False,
         message=reason_msg,

@@ -36,3 +36,18 @@ class Equipment(Base):
     rated_power = Column(Float, nullable=True)         # kW, optional
     operating_hours = Column(Integer, nullable=False)
     tags = Column(ARRAY(String).with_variant(JSON(), "sqlite"), nullable=False, default=[])
+
+
+class EquipmentDataSource(Base):
+    """Stores how an equipment receives telemetry: live_sensor or dataset_upload."""
+    __tablename__ = "equipment_data_sources"
+
+    equipment_id = Column(String, primary_key=True)
+    source_type = Column(String, nullable=False, default="live_sensor")  # live_sensor | dataset_upload
+    sensor_protocol = Column(String, nullable=True)  # http_push | http_poll
+    sensor_endpoint_url = Column(String, nullable=True)
+    poll_interval_seconds = Column(Integer, nullable=True, default=5)
+    dataset_filename = Column(String, nullable=True)
+    dataset_row_count = Column(Integer, nullable=True)
+    last_ingested_at = Column(String, nullable=True)
+    is_active = Column(Integer, nullable=False, default=1)

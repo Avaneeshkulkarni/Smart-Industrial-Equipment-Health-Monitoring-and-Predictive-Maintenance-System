@@ -16,7 +16,7 @@ class FaultPredictionSchema(BaseModel):
 class RULPredictionSchema(BaseModel):
     equipmentId: str
     estimatedDays: int
-    confidenceLevel: float
+    confidenceLevel: Optional[float] = None
     lowerBound: int
     upperBound: int
     basisParameters: list[str]
@@ -28,13 +28,15 @@ class PredictionSchema(BaseModel):
 
     equipmentId: str
     timestamp: str
-    anomalyScore: float
-    riskScore: float
-    predictionConfidence: float
+    anomalyScore: Optional[float] = None
+    riskScore: Optional[float] = None
+    predictionConfidence: Optional[float] = None
+    uncertaintyEstimate: Optional[Dict[str, Any]] = None
+    modelEvaluation: Optional[Dict[str, Any]] = None
     faultPredictions: list[FaultPredictionSchema] = Field(default_factory=list)
     faultDiagnosisSupported: bool = False
     faultDiagnosisMessage: Optional[str] = None
-    rul: RULPredictionSchema
+    rul: Optional[RULPredictionSchema] = None
     isRealModel: bool = True
     modelArtifact: Optional[str] = None
     healthScore: Optional[float] = None

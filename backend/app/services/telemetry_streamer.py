@@ -15,6 +15,10 @@ from datetime import datetime
 from typing import Dict, Any
 
 from app.database import SessionLocal
+from app.models.equipment import (
+    Equipment as EquipmentModel,
+    EquipmentDataSource as EquipmentDataSourceModel,
+)
 from app.models.notification import AlertRecipient as AlertRecipientModel
 from app.models.sensor import SensorReading as SensorReadingModel
 from app.services.alert_notifier import evaluate_equipment_by_id_bg
@@ -153,6 +157,56 @@ EQUIPMENT_PROFILES: Dict[str, Dict[str, Any]] = {
 _running = False
 _task = None
 _eval_in_progress = False
+_last_poll_times: Dict[str, float] = {}
+
+
+def _poll_custom_http_sensors():
+    """Polls user-configured external HTTP/HTTPS sensor endpoints in a worker thread."""
+    import time
+    from app.api.equipment import _build_telemetry_from_values, poll_http_sensor_feed
+
+    now_monotonic = time.monotonic()
+    db = SessionLocal()
+    try:
+        sources = (
+            db.query(EquipmentDataSourceModel)
+            .filter(
+                EquipmentDataSourceModel.source_type == "live_sensor",
+                EquipmentDataSourceModel.sensor_protocol == "http_poll",
+                EquipmentDataSourceModel.is_active == 1,
+                EquipmentDataSourceModel.sensor_endpoint_url.isnot(None),
+            )
+            .all()
+        )
+        for ds in sources:
+            interval = max(1, int(ds.poll_interval_seconds or 5))
+            last_t = _last_poll_times.get(ds.equipment_id, 0.0)
+            if now_monotonic - last_t < interval:
+                continue
+            _last_poll_times[ds.equipment_id] = now_monotonic
+            equip = db.query(EquipmentModel).filter(EquipmentModel.id == ds.equipment_id).first()
+            if not equip or not ds.sensor_endpoint_url:
+                continue
+            try:
+                values, remote_ts = poll_http_sensor_feed(ds.sensor_endpoint_url, timeout_seconds=2.5)
+                ts_iso = remote_ts or datetime.utcnow().isoformat()
+                db.add(SensorReadingModel(equipment_id=equip.id, timestamp=ts_iso, values=values))
+                ds.last_ingested_at = ts_iso
+
+                ml_result = None
+                norm_type = ml_registry.normalize_type(equip.type)
+                if ml_registry.is_available(norm_type):
+                    telemetry = _build_telemetry_from_values(values, equip.operating_hours)
+                    ml_result = ml_registry.predict(norm_type, telemetry)
+                    equip.health_score = ml_result["healthScore"]
+                    equip.status = ml_result["healthStatus"].lower()
+                db.commit()
+                evaluate_equipment_by_id_bg(equip.id, values, ml_result)
+            except Exception as exc:
+                db.rollback()
+                logger.debug("Custom sensor poll failed for %s: %s", ds.equipment_id, exc)
+    finally:
+        db.close()
 
 
 def _evaluate_registered_equipment():
@@ -303,6 +357,7 @@ async def run_telemetry_loop(interval_seconds: float = 2.5):
 
                 # Clean up old records periodically (every 40 ticks = ~100s)
                 tick_count += 1
+                asyncio.create_task(asyncio.to_thread(_poll_custom_http_sensors))
                 if tick_count % 4 == 0:
                     asyncio.create_task(asyncio.to_thread(_evaluate_registered_equipment))
 

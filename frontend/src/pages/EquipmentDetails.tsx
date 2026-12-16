@@ -28,6 +28,7 @@ import { sanitizeErrorMessage } from '../utils/errorSanitizer';
 import { useWorkOrderStore } from '../store/workOrderStore';
 import { StatusBadge } from '../components/shared/StatusBadge';
 import { AlertPanel } from '../components/shared/AlertPanel';
+import { EquipmentDataSourcePanel } from '../components/shared/EquipmentDataSourcePanel';
 import { PredictionPanel } from '../components/shared/PredictionPanel';
 import { MaintenancePanel } from '../components/shared/MaintenancePanel';
 import { OverallHealthChart } from '../components/charts/OverallHealthChart';
@@ -84,7 +85,7 @@ function discoverDynamicParameters(
 export function EquipmentDetails(): React.ReactElement {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
-  const [timeWindow, setTimeWindow] = useState<TimeWindow>('1H');
+  const [windowOverride, setWindowOverride] = useState<{ equipmentId: string; window: TimeWindow } | null>(null);
   const [pendingAlertId, setPendingAlertId] = useState<string | null>(null);
   const [alertErrorState, setAlertErrorState] = useState<{
     equipmentId: string | undefined;
@@ -114,6 +115,13 @@ export function EquipmentDetails(): React.ReactElement {
   });
 
   const equipmentExists = Boolean(equipment);
+  const defaultWindow: TimeWindow =
+    equipment?.dataSource?.sourceType === 'dataset_upload' ? 'ALL' : '1H';
+  const timeWindow: TimeWindow =
+    windowOverride && windowOverride.equipmentId === id ? windowOverride.window : defaultWindow;
+  const setTimeWindow = (next: TimeWindow) => {
+    if (id) setWindowOverride({ equipmentId: id, window: next });
+  };
 
   const {
     data: latestReadingRaw,
@@ -566,11 +574,33 @@ export function EquipmentDetails(): React.ReactElement {
           />
           <MetricCard
             label="Data source"
-            value={isModelActive ? 'Live' : 'Seeded'}
-            summary={isModelActive ? 'Telemetry stream' : 'Static baseline'}
+            value={
+              equipment.dataSource?.sourceType === 'dataset_upload'
+                ? 'Dataset'
+                : isModelActive
+                ? 'Live'
+                : 'Awaiting'
+            }
+            summary={
+              equipment.dataSource?.sourceType === 'dataset_upload'
+                ? equipment.dataSource.datasetFilename || 'Uploaded CSV'
+                : equipment.dataSource?.sensorProtocol === 'http_poll'
+                ? 'HTTP sensor feed'
+                : isModelActive
+                ? 'Live sensor stream'
+                : 'Live sensor push'
+            }
             context={`${parameters.length} sensor channels`}
           />
         </div>
+      </section>
+
+      {/* Prediction Data Source Controls (Live Sensor vs Dataset Upload) */}
+      <section aria-label="Prediction data source">
+        <EquipmentDataSourcePanel
+          equipment={equipment}
+          onDatasetUploaded={() => setTimeWindow('ALL')}
+        />
       </section>
 
       {/* Prominent Active Alert Banner + Preserved Acknowledge / Resolve Controls */}

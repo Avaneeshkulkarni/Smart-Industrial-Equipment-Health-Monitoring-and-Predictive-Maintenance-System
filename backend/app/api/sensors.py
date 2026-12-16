@@ -14,7 +14,10 @@ from typing import Any, Dict, Optional
 
 from app.database import get_db
 from app.models.sensor import SensorReading as SensorReadingModel
-from app.models.equipment import Equipment as EquipmentModel
+from app.models.equipment import (
+    Equipment as EquipmentModel,
+    EquipmentDataSource as EquipmentDataSourceModel,
+)
 from app.schemas.sensor import SensorReadingSchema
 from app.services.alert_notifier import evaluate_equipment_by_id_bg
 from app.services.ml_inference import ml_registry
@@ -40,37 +43,61 @@ def ingest_reading(
         raise HTTPException(status_code=404, detail="Equipment not found")
 
     ts = payload.timestamp or datetime.utcnow().isoformat()
+    numeric_values: Dict[str, float] = {}
+    for k, v in payload.values.items():
+        if isinstance(v, bool):
+            continue
+        try:
+            fval = float(v)
+        except (TypeError, ValueError):
+            continue
+        if pd.notna(fval):
+            numeric_values[k] = fval
+
     reading = SensorReadingModel(
         equipment_id=equipment_id,
         timestamp=ts,
-        values=payload.values,
+        values=numeric_values,
     )
     db.add(reading)
-    db.commit()
+
+    ds = db.query(EquipmentDataSourceModel).filter(EquipmentDataSourceModel.equipment_id == equipment_id).first()
+    if ds is None:
+        ds = EquipmentDataSourceModel(
+            equipment_id=equipment_id,
+            source_type="live_sensor",
+            sensor_protocol="http_push",
+            is_active=1,
+        )
+        db.add(ds)
+    ds.last_ingested_at = ts
 
     ml_result = None
     norm_type = ml_registry.normalize_type(equip.type)
     if ml_registry.is_available(norm_type):
         try:
             telemetry = {
-                "vibration_rms": float(payload.values.get("vibration_rms", payload.values.get("vibration", 1.4))),
-                "temperature_motor": float(payload.values.get("temperature_motor", payload.values.get("temperature", payload.values.get("spindleTemperature", 48.0)))),
-                "current_phase_avg": float(payload.values.get("current_phase_avg", payload.values.get("current", payload.values.get("motorCurrent", 14.5)))),
-                "pressure_level": float(payload.values.get("pressure_level", payload.values.get("pressure", 6.2))),
-                "rpm": float(payload.values.get("rpm", payload.values.get("spindleSpeed", payload.values.get("speed", 1600.0)))),
-                "ambient_temp": float(payload.values.get("ambient_temp", 22.0)),
-                "hours_since_maintenance": float(payload.values.get("hours_since_maintenance", float(equip.operating_hours))),
+                "vibration_rms": float(numeric_values.get("vibration_rms", numeric_values.get("vibration", 1.4))),
+                "temperature_motor": float(numeric_values.get("temperature_motor", numeric_values.get("temperature", numeric_values.get("spindleTemperature", 48.0)))),
+                "current_phase_avg": float(numeric_values.get("current_phase_avg", numeric_values.get("current", numeric_values.get("motorCurrent", 14.5)))),
+                "pressure_level": float(numeric_values.get("pressure_level", numeric_values.get("pressure", 6.2))),
+                "rpm": float(numeric_values.get("rpm", numeric_values.get("spindleSpeed", numeric_values.get("speed", 1600.0)))),
+                "ambient_temp": float(numeric_values.get("ambient_temp", 22.0)),
+                "hours_since_maintenance": float(numeric_values.get("hours_since_maintenance", float(equip.operating_hours))),
             }
             ml_result = ml_registry.predict(norm_type, telemetry)
+            equip.health_score = ml_result["healthScore"]
+            equip.status = ml_result["healthStatus"].lower()
         except Exception:
             ml_result = None
 
-    background_tasks.add_task(evaluate_equipment_by_id_bg, equipment_id, payload.values, ml_result)
+    db.commit()
+    background_tasks.add_task(evaluate_equipment_by_id_bg, equipment_id, numeric_values, ml_result)
 
     return SensorReadingSchema(
         timestamp=ts,
         equipmentId=equipment_id,
-        values=payload.values,
+        values=numeric_values,
     )
 
 
@@ -98,11 +125,10 @@ def get_readings(
         SensorReadingModel.equipment_id == equipment_id
     )
 
-    # Time window filtering
-    if window:
-        from datetime import datetime, timedelta
+    # Time window filtering (skip cutoff when window == 'ALL')
+    if window and window.upper() != "ALL":
         window_hours = {"1H": 1, "6H": 6, "24H": 24, "7D": 168, "30D": 720}
-        hours = window_hours.get(window, 24)
+        hours = window_hours.get(window.upper(), 24)
         cutoff = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
         query = query.filter(SensorReadingModel.timestamp >= cutoff)
 
@@ -213,16 +239,17 @@ def get_health_history(
             "points": [],
         }
 
-    window_hours = {"1H": 1, "6H": 6, "24H": 24, "7D": 168, "30D": 720}
-    hours = window_hours.get(window, 1)
-    cutoff = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
+    hist_query = db.query(SensorReadingModel).filter(
+        SensorReadingModel.equipment_id == equipment_id
+    )
+    if not window or window.upper() != "ALL":
+        window_hours = {"1H": 1, "6H": 6, "24H": 24, "7D": 168, "30D": 720}
+        hours = window_hours.get((window or "1H").upper(), 1)
+        cutoff = (datetime.utcnow() - timedelta(hours=hours)).isoformat()
+        hist_query = hist_query.filter(SensorReadingModel.timestamp >= cutoff)
 
     rows = (
-        db.query(SensorReadingModel)
-        .filter(
-            SensorReadingModel.equipment_id == equipment_id,
-            SensorReadingModel.timestamp >= cutoff,
-        )
+        hist_query
         .order_by(desc(SensorReadingModel.timestamp))
         .limit(500)
         .all()

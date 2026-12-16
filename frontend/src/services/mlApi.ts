@@ -1,4 +1,10 @@
-import type { Alert, Prediction } from '../types';
+import type {
+  Alert,
+  CalibrationBin,
+  ModelEvaluationMetrics,
+  Prediction,
+  UncertaintyEstimate,
+} from '../types';
 import { extractSafeApiErrorMessage } from '../utils/errorSanitizer';
 
 const API = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api').replace(/\/+$/, '');
@@ -68,10 +74,13 @@ export interface MLPredictionResponse {
   };
   formula?: string;
   modelMetadata?: {
-    accuracy?: number;
-    precision?: number;
-    recall?: number;
-    f1?: number;
+    accuracy?: number | null;
+    precision?: number | null;
+    recall?: number | null;
+    f1?: number | null;
+    rocAuc?: number | null;
+    brierScore?: number | null;
+    calibrationCurve?: CalibrationBin[] | null;
     [key: string]: unknown;
   };
   equipmentId?: string;
@@ -127,6 +136,7 @@ export interface CsvRowPrediction {
   anomalyWarning: boolean;
   temporalWarning: boolean;
   operatingMode: string;
+  uncertaintyEstimate?: UncertaintyEstimate | null;
   sensors: {
     vibration_rms: number | null;
     temperature_motor: number | null;
@@ -179,6 +189,7 @@ export interface CsvPredictionResponse {
     }>;
   };
   prediction: Prediction;
+  evaluation?: ModelEvaluationMetrics | null;
   alerts: Alert[];
   ignoredColumns: string[];
   predictions: CsvRowPrediction[];

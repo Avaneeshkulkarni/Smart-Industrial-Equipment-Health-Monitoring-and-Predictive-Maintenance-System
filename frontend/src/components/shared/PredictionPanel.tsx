@@ -198,6 +198,46 @@ export function PredictionPanel({ prediction, className }: PredictionPanelProps)
         </div>
       </div>
 
+      {/* Calibration & Validated Uncertainty */}
+      <div
+        role="status"
+        className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 space-y-1.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-[13px] font-medium text-[var(--text-primary)]">
+            Calibration &amp; prediction uncertainty
+          </h4>
+          {prediction.uncertaintyEstimate ? (
+            <span className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-mono text-[var(--text-primary)]">
+              95% CI: {(prediction.uncertaintyEstimate.confidenceInterval95[0] * 100).toFixed(1)}%–
+              {(prediction.uncertaintyEstimate.confidenceInterval95[1] * 100).toFixed(1)}%
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+              <Info size={11} aria-hidden="true" />
+              Unavailable
+            </span>
+          )}
+        </div>
+        {prediction.uncertaintyEstimate ? (
+          <p className="text-[12px] text-[var(--text-secondary)]">
+            Empirical failure rate in matching calibration bin:{' '}
+            <span className="font-mono text-[var(--text-primary)]">
+              {(prediction.uncertaintyEstimate.calibratedProbability * 100).toFixed(1)}%
+            </span>{' '}
+            (n={prediction.uncertaintyEstimate.binSampleCount}
+            {typeof prediction.modelEvaluation?.brierScore === 'number'
+              ? `, Brier=${prediction.modelEvaluation.brierScore.toFixed(4)}`
+              : ''}
+            ).
+          </p>
+        ) : (
+          <p className="text-[12px] text-[var(--text-secondary)]">
+            No validated calibration curve or Brier score is available for this model artifact; per-prediction confidence is withheld rather than substituting global accuracy.
+          </p>
+        )}
+      </div>
+
       {/* Fault Mode Diagnosis (withheld when models are binary failure / anomaly predictors) */}
       {sortedFaults.length > 0 ? (
         <div className="space-y-2.5">

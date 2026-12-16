@@ -1,5 +1,11 @@
 # PredictX schemas package
-from app.schemas.equipment import EquipmentSchema, PlantSchema
+from app.schemas.equipment import (
+    EquipmentCreateSchema,
+    EquipmentDataSourceSchema,
+    EquipmentDataSourceUpdateSchema,
+    EquipmentSchema,
+    PlantSchema,
+)
 from app.schemas.sensor import SensorReadingSchema
 from app.schemas.alert import AlertSchema
 from app.schemas.prediction import (

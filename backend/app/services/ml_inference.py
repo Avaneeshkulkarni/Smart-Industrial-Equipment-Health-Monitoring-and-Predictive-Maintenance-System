@@ -227,6 +227,43 @@ def _classify_health_status(health_score: float) -> str:
     return "Critical"
 
 
+def _opt_float(mapping: dict | None, *keys: str, decimals: int = 4) -> float | None:
+    """Returns rounded float for the first present non-null finite metric key, or None."""
+    if not isinstance(mapping, dict):
+        return None
+    for key in keys:
+        val = mapping.get(key)
+        if val is None:
+            continue
+        try:
+            fval = float(val)
+        except (TypeError, ValueError):
+            continue
+        if np.isnan(fval) or np.isinf(fval):
+            continue
+        return round(fval, decimals)
+    return None
+
+
+def _extract_evaluation_metadata(source: dict | None) -> dict:
+    """Extracts stored evaluation/calibration metrics without inventing defaults."""
+    calibration_curve = None
+    if isinstance(source, dict):
+        raw_curve = source.get("calibration_curve", source.get("calibrationCurve"))
+        if isinstance(raw_curve, list) and len(raw_curve) > 0:
+            calibration_curve = raw_curve
+
+    return {
+        "accuracy": _opt_float(source, "test_accuracy", "accuracy"),
+        "precision": _opt_float(source, "test_precision", "precision"),
+        "recall": _opt_float(source, "test_recall", "recall"),
+        "f1": _opt_float(source, "test_f1", "f1"),
+        "rocAuc": _opt_float(source, "test_roc_auc", "rocAuc", "roc_auc"),
+        "brierScore": _opt_float(source, "brier_score", "brierScore"),
+        "calibrationCurve": calibration_curve,
+    }
+
+
 def _build_lstm_sequences(X_scaled: np.ndarray, sequence_length: int = 20) -> np.ndarray:
     """Builds (N, sequence_length, F) sliding windows, padding early rows with the first row."""
     n_rows = len(X_scaled)
@@ -287,7 +324,6 @@ class RoboticArmMLService:
                     "anomaly_threshold": 70.0,
                     "score_min": -0.09741798340166025,
                     "score_max": 0.3104859809867187,
-                    "test_metrics": {"accuracy": 0.9389, "precision": 0.9958, "recall": 0.9192, "f1": 0.956}
                 }
 
             # Try loading joblib or pkl files
@@ -467,7 +503,10 @@ class RoboticArmMLService:
                 }
             },
             "formula": "100 - (0.60 * xgb_risk) - (0.40 * anomaly_risk)",
-            "modelMetadata": self.metadata.get("test_metrics", {"accuracy": 0.9389, "f1": 0.956})
+            "modelMetadata": {
+                "system": "Robotic Arm Multi-Signal Model",
+                **_extract_evaluation_metadata(self.metadata.get("test_metrics")),
+            }
         }
 
     def predict_batch(self, df: pd.DataFrame) -> list[dict]:
@@ -557,6 +596,10 @@ class RoboticArmMLService:
                         "threshold": round(lstm_thresh, 2),
                         "triggered": temporal_warning,
                     },
+                },
+                "modelMetadata": {
+                    "system": "Robotic Arm Multi-Signal Model",
+                    **_extract_evaluation_metadata(self.metadata.get("test_metrics")),
                 },
             })
         return results
@@ -694,7 +737,8 @@ class CNCMachineMLService:
                     "system": "CNC Complete System Bundle",
                     "sequenceLength": seq_len,
                     "xgbThreshold": xgb_thresh,
-                    "lstmThreshold": lstm_thresh
+                    "lstmThreshold": lstm_thresh,
+                    **_extract_evaluation_metadata(self.bundle),
                 }
             })
         return results
@@ -848,7 +892,8 @@ class CompressorMLService:
                 "modelMetadata": {
                     "system": "Industrial Compressor Tri-Signal Model",
                     "weights": {"xgb": xgb_w, "lstm": lstm_w, "isolation": iso_w},
-                    "threshold": threshold
+                    "threshold": threshold,
+                    **_extract_evaluation_metadata(self.bundle),
                 }
             })
         return results
@@ -1024,8 +1069,7 @@ class PumpMLService:
                     "system": "Centrifugal Pump Tri-Signal Model",
                     "weights": {"xgb": xgb_w, "lstm": lstm_w, "isolation": iso_w},
                     "threshold": threshold,
-                    "accuracy": round(float(self.bundle.get("test_accuracy", 0.95)), 4),
-                    "f1": round(float(self.bundle.get("test_f1", 0.96)), 4)
+                    **_extract_evaluation_metadata(self.bundle),
                 }
             })
         return results

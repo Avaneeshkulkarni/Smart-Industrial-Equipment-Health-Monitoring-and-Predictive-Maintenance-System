@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpDown, Search, ServerOff, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Plus, Search, ServerOff, X } from 'lucide-react';
 import { fetchEquipment } from '../services/equipmentApi';
+import { AddEquipmentDialog } from '../components/shared/AddEquipmentDialog';
 import { StatusBadge } from '../components/shared/StatusBadge';
 import { EmptyState, ErrorState, SkeletonCard, StaleDataBanner } from '../components/shared/Feedback';
 import { Button } from '../components/ui/Button';
@@ -47,6 +48,7 @@ export function EquipmentList(): React.ReactElement {
   const [sortBy, setSortBy] = useState<SortField>('condition');
   const [sortDir, setSortDir] = useState<SortDirection>('asc');
   const [page, setPage] = useState(1);
+  const [addOpen, setAddOpen] = useState(false);
 
   const {
     data: equipment,
@@ -194,7 +196,13 @@ export function EquipmentList(): React.ReactElement {
         <h2 className="text-[24px] font-semibold leading-8 tracking-tight text-[var(--text-primary)]">
           Equipment inventory
         </h2>
+        <Button type="button" onClick={() => setAddOpen(true)}>
+          <Plus size={15} aria-hidden="true" />
+          <span>Add equipment</span>
+        </Button>
       </div>
+
+      <AddEquipmentDialog open={addOpen} onOpenChange={setAddOpen} />
 
       {error && hasData && (
         <StaleDataBanner

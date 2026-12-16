@@ -19,7 +19,16 @@ from app.models.equipment import Equipment as EquipmentModel
 from app.models.sensor import SensorReading as SensorModel
 from app.api.predictions import FAULT_DIAGNOSIS_UNAVAILABLE_MSG, _compute_rul_from_health
 from app.services.alert_notifier import evaluate_equipment_by_id_bg
-from app.services.ml_inference import ml_registry, _classify_health_status
+from app.services.calibration import (
+    estimate_uncertainty_from_calibration,
+    evaluate_calibration_and_uncertainty,
+    extract_valid_binary_labels,
+)
+from app.services.ml_inference import (
+    _classify_health_status,
+    _extract_evaluation_metadata,
+    ml_registry,
+)
 
 router = APIRouter(prefix="/api/ml", tags=["ml"])
 
@@ -45,6 +54,12 @@ class EquipmentTelemetryInput(BaseModel):
     ambient_temp: float = Field(22.0, description="Ambient temperature in °C")
     hours_since_maintenance: float = Field(120.0, description="Hours since last service", ge=0.0)
     history: Optional[List[Dict[str, float]]] = None
+
+
+class CalibrationEvaluationInput(BaseModel):
+    records: List[Dict[str, Any]] = Field(..., min_length=1)
+    labels: List[int] = Field(..., min_length=1)
+    nBins: int = Field(10, ge=2, le=20)
 
 
 @router.get("/status")
@@ -107,19 +122,95 @@ def get_model_metadata(equipment_type: str):
             "message": f"Model not available for '{equipment_type}'"
         }
 
-    metadata = getattr(service, "metadata", {})
-    if not metadata and hasattr(service, "bundle"):
+    raw_meta = getattr(service, "metadata", None) or {}
+    if raw_meta:
+        test_metrics = raw_meta.get("test_metrics") if isinstance(raw_meta.get("test_metrics"), dict) else {}
+        metadata = {
+            **raw_meta,
+            "evaluation": _extract_evaluation_metadata({**raw_meta, **test_metrics}),
+        }
+    elif hasattr(service, "bundle") and isinstance(service.bundle, dict):
         bundle = service.bundle
         metadata = {
             "features": bundle.get("features", []),
-            "threshold": bundle.get("threshold", bundle.get("xgb_threshold", 0.5)),
-            "weights": bundle.get("safety_limits", {}),
+            "threshold": bundle.get("threshold", bundle.get("xgb_threshold")),
+            "weights": bundle.get("safety_limits"),
+            "evaluation": _extract_evaluation_metadata(bundle),
         }
+    else:
+        metadata = {"evaluation": _extract_evaluation_metadata(None)}
 
     return {
         "loaded": True,
         "equipmentType": norm_type,
         "metadata": metadata
+    }
+
+
+@router.post("/{equipment_type}/evaluate-calibration")
+def evaluate_model_calibration(equipment_type: str, payload: CalibrationEvaluationInput):
+    """
+    Computes Brier score, calibration curve, ECE/MCE, and validated per-bin
+    uncertainty estimates from genuine labeled evaluation telemetry.
+    Labels are strictly isolated from model feature inputs.
+    """
+    norm_type = ml_registry.normalize_type(equipment_type)
+    if not ml_registry.is_available(norm_type):
+        raise HTTPException(
+            status_code=404,
+            detail=f"No real ML model is available for equipment type '{equipment_type}'.",
+        )
+
+    if len(payload.records) != len(payload.labels):
+        raise HTTPException(
+            status_code=400,
+            detail="records and labels must have the same length.",
+        )
+
+    invalid_labels = [lbl for lbl in payload.labels if lbl not in (0, 1)]
+    if invalid_labels:
+        raise HTTPException(
+            status_code=400,
+            detail="labels must contain only binary 0/1 ground-truth values.",
+        )
+
+    # Strictly strip any label keys from feature records before inference
+    sanitized_records = [
+        {k: v for k, v in rec.items() if k.lower() not in ("failure_within_24h", "failure", "target", "label")}
+        for rec in payload.records
+    ]
+    eval_df = pd.DataFrame(sanitized_records)
+
+    try:
+        batch_results = ml_registry.predict_batch(norm_type, eval_df)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Calibration evaluation error: {str(exc)}")
+
+    probs = [
+        float(r.get("probability", r["signals"]["xgboost"]["probability"]))
+        for r in batch_results
+    ]
+    preds = [int(r["predictedFailure"]) for r in batch_results]
+
+    evaluation = evaluate_calibration_and_uncertainty(
+        payload.labels, probs, y_pred=preds, n_bins=payload.nBins
+    )
+    if evaluation is None:
+        raise HTTPException(status_code=400, detail="No valid evaluation samples provided.")
+
+    cal_bins = evaluation["calibrationCurve"]
+    return {
+        "equipmentType": norm_type,
+        "evaluation": evaluation,
+        "predictions": [
+            {
+                "rowIndex": idx + 1,
+                "probability": round(probs[idx], 4),
+                "predictedFailure": preds[idx],
+                "uncertaintyEstimate": estimate_uncertainty_from_calibration(probs[idx], cal_bins),
+            }
+            for idx in range(len(probs))
+        ],
     }
 
 
@@ -245,42 +336,8 @@ def _safe_float_or_none(value: Any, decimals: int = 3) -> Optional[float]:
         return None
 
 
-@router.post(
-    "/predict-csv",
-    openapi_extra={
-        "requestBody": {
-            "required": True,
-            "content": {
-                "multipart/form-data": {
-                    "schema": {
-                        "type": "object",
-                        "properties": {
-                            "file": {"type": "string", "format": "binary"},
-                            "equipment_type": {"type": "string", "default": "pump"},
-                        },
-                        "required": ["file"],
-                    }
-                }
-            },
-        }
-    },
-)
-async def predict_csv(
-    request: Request,
-    equipment_type: Optional[str] = Query(default=None, description="Target model: pump, cnc_machine, or compressor"),
-    filename: Optional[str] = Query(default=None),
-):
-    """
-    Accepts a .csv file upload, validates required sensor columns, ignores extra columns,
-    reuses the trained model's preprocessing (imputation + operating_mode encoding),
-    and returns batch predictions capped at 500 rows.
-    """
-    body = await request.body()
-    content_type = request.headers.get("content-type", "")
-    uploaded_filename, file_bytes, form_equipment_type = _extract_csv_upload(
-        content_type, body, filename or request.headers.get("x-filename")
-    )
-
+def parse_uploaded_csv(uploaded_filename: str, file_bytes: bytes) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Validates and parses uploaded CSV bytes into full DataFrame and isolated model input DataFrame."""
     if not uploaded_filename.lower().endswith(".csv"):
         raise HTTPException(
             status_code=400,
@@ -313,19 +370,10 @@ async def predict_csv(
             detail=f"Missing required columns: {', '.join(missing_columns)}",
         )
 
-    selected_type = equipment_type or form_equipment_type or "pump"
-    norm_type = ml_registry.normalize_type(selected_type)
-    if not ml_registry.is_available(norm_type):
-        raise HTTPException(
-            status_code=404,
-            detail=f"No real ML model is available for equipment type '{selected_type}'.",
-        )
-
     # Strictly isolate only the required model input columns; extra columns
     # (timestamp, machine_type, failure_within_24h, failure_type, etc.) are never fed to the model.
     model_input_df = df[REQUIRED_CSV_COLUMNS].copy()
 
-    # Check that numeric columns are not completely unparseable non-numeric text when non-empty
     numeric_cols = [c for c in REQUIRED_CSV_COLUMNS if c != "operating_mode"]
     for col in numeric_cols:
         non_empty_mask = model_input_df[col].notna() & (model_input_df[col].astype(str).str.strip() != "")
@@ -338,11 +386,18 @@ async def predict_csv(
                 detail=f"Column '{col}' contains non-numeric values (e.g., {', '.join(bad_examples)}).",
             )
 
-    try:
-        batch_results = ml_registry.predict_batch(norm_type, model_input_df)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Batch inference error: {str(exc)}")
+    return df, model_input_df
 
+
+def build_batch_prediction_summary(
+    df: pd.DataFrame,
+    model_input_df: pd.DataFrame,
+    batch_results: list[dict],
+    norm_type: str,
+    uploaded_filename: str,
+    equipment_id: str = "CSV-DATASET",
+) -> dict[str, Any]:
+    """Builds batch prediction response payload, calibration evaluation, and alerts."""
     row_count = len(batch_results)
     predicted_failures = sum(1 for r in batch_results if r["predictedFailure"] == 1)
     normal_count = row_count - predicted_failures
@@ -407,7 +462,6 @@ async def predict_csv(
 
     ignored_columns_present = [col for col in df.columns if col not in REQUIRED_CSV_COLUMNS]
 
-    # Build Monitored-Asset-compatible Prediction & Alerts summary
     avg_xgb_prob = round(sum(r["signals"]["xgboost"]["probability"] for r in batch_results) / row_count, 4)
     avg_xgb_risk = round(sum(r["signals"]["xgboost"]["riskScore"] for r in batch_results) / row_count, 1)
     avg_lstm_prob = round(sum(r["signals"]["lstm"]["probability"] for r in batch_results) / row_count, 4)
@@ -436,8 +490,41 @@ async def predict_csv(
     }
 
     first_meta = batch_results[0].get("modelMetadata", {})
-    accuracy = float(first_meta.get("accuracy", 0.95))
-    rul = _compute_rul_from_health("CSV-DATASET", avg_health_score, accuracy)
+
+    label_col_map = {col.lower(): col for col in df.columns}
+    label_col = next(
+        (label_col_map[cand] for cand in ("failure_within_24h", "failure", "target", "label") if cand in label_col_map),
+        None,
+    )
+    evaluation = None
+    if label_col is not None:
+        valid_indices, valid_labels = extract_valid_binary_labels(df[label_col].tolist())
+        if valid_indices:
+            valid_probs = [
+                float(batch_results[idx].get("probability", batch_results[idx]["signals"]["xgboost"]["probability"]))
+                for idx in valid_indices
+            ]
+            valid_preds = [int(batch_results[idx]["predictedFailure"]) for idx in valid_indices]
+            evaluation = evaluate_calibration_and_uncertainty(
+                valid_labels, valid_probs, y_pred=valid_preds
+            )
+
+    calibration_bins = (
+        evaluation["calibrationCurve"]
+        if evaluation is not None
+        else first_meta.get("calibrationCurve")
+    )
+    for row_payload in capped_rows:
+        row_payload["uncertaintyEstimate"] = estimate_uncertainty_from_calibration(
+            row_payload["probability"], calibration_bins
+        )
+
+    uncertainty = estimate_uncertainty_from_calibration(avg_probability, calibration_bins)
+    prediction_confidence = (
+        round(uncertainty["validatedConfidence"], 4) if uncertainty else None
+    )
+    model_evaluation = evaluation if evaluation is not None else _extract_evaluation_metadata(first_meta)
+    rul = _compute_rul_from_health(equipment_id, avg_health_score, confidence=None)
     agg_health_status = _classify_health_status(avg_health_score)
     decision_summary = (
         f"{predicted_failures} of {row_count} rows triggered failure gating ({round((predicted_failures / row_count) * 100.0, 2)}%)"
@@ -446,11 +533,13 @@ async def predict_csv(
     )
 
     instrument_prediction = {
-        "equipmentId": "CSV-DATASET",
+        "equipmentId": equipment_id,
         "timestamp": datetime.utcnow().isoformat(),
         "anomalyScore": round(avg_anomaly_risk / 100.0, 3),
         "riskScore": round(100.0 - avg_health_score, 1),
-        "predictionConfidence": round(accuracy, 2),
+        "predictionConfidence": prediction_confidence,
+        "uncertaintyEstimate": uncertainty,
+        "modelEvaluation": model_evaluation,
         "faultPredictions": [],
         "faultDiagnosisSupported": False,
         "faultDiagnosisMessage": FAULT_DIAGNOSIS_UNAVAILABLE_MSG,
@@ -465,7 +554,6 @@ async def predict_csv(
         "available": True,
     }
 
-    # Derive active alerts for rows where the model predicted a failure (up to 10 most severe)
     failure_rows = [
         (idx + 1, batch_results[idx], model_input_df.iloc[idx])
         for idx in range(row_count)
@@ -480,7 +568,7 @@ async def predict_csv(
         ts_str = str(df["timestamp"].iloc[row_num - 1]) if has_timestamp and pd.notna(df["timestamp"].iloc[row_num - 1]) else now_iso
         generated_alerts.append({
             "id": f"csv-row-{row_num}",
-            "equipmentId": "CSV-DATASET",
+            "equipmentId": equipment_id,
             "equipmentName": uploaded_filename,
             "severity": sev,
             "status": "active",
@@ -512,7 +600,69 @@ async def predict_csv(
             ],
         },
         "prediction": instrument_prediction,
+        "evaluation": evaluation,
         "alerts": generated_alerts,
         "ignoredColumns": ignored_columns_present,
         "predictions": capped_rows,
     }
+
+
+@router.post(
+    "/predict-csv",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "file": {"type": "string", "format": "binary"},
+                            "equipment_type": {"type": "string", "default": "pump"},
+                        },
+                        "required": ["file"],
+                    }
+                }
+            },
+        }
+    },
+)
+async def predict_csv(
+    request: Request,
+    equipment_type: Optional[str] = Query(default=None, description="Target model: pump, cnc_machine, or compressor"),
+    filename: Optional[str] = Query(default=None),
+):
+    """
+    Accepts a .csv file upload, validates required sensor columns, ignores extra columns,
+    reuses the trained model's preprocessing (imputation + operating_mode encoding),
+    and returns batch predictions capped at 500 rows.
+    """
+    body = await request.body()
+    content_type = request.headers.get("content-type", "")
+    uploaded_filename, file_bytes, form_equipment_type = _extract_csv_upload(
+        content_type, body, filename or request.headers.get("x-filename")
+    )
+
+    df, model_input_df = parse_uploaded_csv(uploaded_filename, file_bytes)
+
+    selected_type = equipment_type or form_equipment_type or "pump"
+    norm_type = ml_registry.normalize_type(selected_type)
+    if not ml_registry.is_available(norm_type):
+        raise HTTPException(
+            status_code=404,
+            detail=f"No real ML model is available for equipment type '{selected_type}'.",
+        )
+
+    try:
+        batch_results = ml_registry.predict_batch(norm_type, model_input_df)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Batch inference error: {str(exc)}")
+
+    return build_batch_prediction_summary(
+        df=df,
+        model_input_df=model_input_df,
+        batch_results=batch_results,
+        norm_type=norm_type,
+        uploaded_filename=uploaded_filename,
+        equipment_id="CSV-DATASET",
+    )

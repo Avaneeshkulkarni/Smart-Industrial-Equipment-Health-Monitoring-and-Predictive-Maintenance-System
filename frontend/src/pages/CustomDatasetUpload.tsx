@@ -938,6 +938,96 @@ export function CustomDatasetUpload(): React.ReactElement {
             </div>
           </div>
 
+          {/* Calibration & Brier Evaluation (only shown when ground-truth labels are present in CSV) */}
+          {result.evaluation && (
+            <Card className="p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                    Calibration &amp; Brier evaluation
+                  </h3>
+                  <p className="text-[12px] text-[var(--text-secondary)]">
+                    Computed from {result.evaluation.sampleCount ?? result.rowCount} labeled evaluation rows ({result.evaluation.positiveCount ?? 0} positive failures). Ground-truth labels were isolated from model inputs.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3">
+                  <p className="text-[11px] text-[var(--text-secondary)]">Brier score</p>
+                  <p className="mt-1 text-[18px] font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                    {typeof result.evaluation.brierScore === 'number'
+                      ? result.evaluation.brierScore.toFixed(4)
+                      : 'Unavailable'}
+                  </p>
+                </div>
+                <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3">
+                  <p className="text-[11px] text-[var(--text-secondary)]">Expected calibration error</p>
+                  <p className="mt-1 text-[18px] font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                    {typeof result.evaluation.expectedCalibrationError === 'number'
+                      ? result.evaluation.expectedCalibrationError.toFixed(4)
+                      : 'Unavailable'}
+                  </p>
+                </div>
+                <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3">
+                  <p className="text-[11px] text-[var(--text-secondary)]">F1 score</p>
+                  <p className="mt-1 text-[18px] font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                    {typeof result.evaluation.f1 === 'number'
+                      ? result.evaluation.f1.toFixed(4)
+                      : 'Unavailable'}
+                  </p>
+                </div>
+                <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3">
+                  <p className="text-[11px] text-[var(--text-secondary)]">ROC AUC</p>
+                  <p className="mt-1 text-[18px] font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                    {typeof result.evaluation.rocAuc === 'number'
+                      ? result.evaluation.rocAuc.toFixed(4)
+                      : 'Unavailable'}
+                  </p>
+                </div>
+              </div>
+
+              {result.evaluation.calibrationCurve && result.evaluation.calibrationCurve.length > 0 && (
+                <TableContainer>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Prob. bin</TableHead>
+                        <TableHead className="text-right">Samples</TableHead>
+                        <TableHead className="text-right">Mean predicted</TableHead>
+                        <TableHead className="text-right">Observed rate</TableHead>
+                        <TableHead className="text-right">95% Wilson CI</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {result.evaluation.calibrationCurve.map((bin) => (
+                        <TableRow key={`${bin.binLower}-${bin.binUpper}`}>
+                          <TableCell className="font-mono text-[12px]">
+                            {bin.binLower.toFixed(1)}–{bin.binUpper.toFixed(1)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-[12px]">
+                            {bin.count} ({bin.positiveCount}+)
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-[12px]">
+                            {(bin.meanPredictedProbability * 100).toFixed(1)}%
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-[12px]">
+                            {(bin.observedFrequency * 100).toFixed(1)}%
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-[12px]">
+                            {bin.confidenceInterval95
+                              ? `${(bin.confidenceInterval95[0] * 100).toFixed(1)}%–${(bin.confidenceInterval95[1] * 100).toFixed(1)}%`
+                              : 'Unavailable'}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              )}
+            </Card>
+          )}
+
           {/* Dataset Analysis Findings (Explicitly separated from live machine alerts) */}
           <section aria-label="Dataset analysis findings" className="space-y-3">
             <div>

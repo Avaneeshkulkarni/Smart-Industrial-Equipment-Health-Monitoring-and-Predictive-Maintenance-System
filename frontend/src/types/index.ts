@@ -20,6 +20,21 @@ export interface Plant {
   timezone: string;
 }
 
+export type EquipmentDataSourceType = 'live_sensor' | 'dataset_upload';
+export type LiveSensorProtocol = 'http_push' | 'http_poll';
+
+export interface EquipmentDataSource {
+  equipmentId: string;
+  sourceType: EquipmentDataSourceType;
+  sensorProtocol?: LiveSensorProtocol | null;
+  sensorEndpointUrl?: string | null;
+  pollIntervalSeconds?: number | null;
+  datasetFilename?: string | null;
+  datasetRowCount?: number | null;
+  lastIngestedAt?: string | null;
+  isActive: boolean;
+}
+
 export interface Equipment {
   id: string;                  // e.g. "MTR-001"
   name: string;
@@ -37,6 +52,7 @@ export interface Equipment {
   ratedPower?: number;         // kW
   operatingHours: number;
   tags: string[];
+  dataSource?: EquipmentDataSource | null;
 }
 
 // --------------- Sensor Parameters ---------------
@@ -127,10 +143,45 @@ export interface FaultPrediction {
  * RUL = Remaining Useful Life estimate.
  * Labeled as DEMO PREDICTION / MOCK ML OUTPUT.
  */
+export interface CalibrationBin {
+  binLower: number;
+  binUpper: number;
+  count: number;
+  positiveCount: number;
+  meanPredictedProbability: number;
+  observedFrequency: number;
+  confidenceInterval95: [number, number] | null;
+  uncertaintyWidth: number | null;
+}
+
+export interface UncertaintyEstimate {
+  calibratedProbability: number;
+  confidenceInterval95: [number, number];
+  uncertaintyWidth: number;
+  validatedConfidence: number;
+  binSampleCount: number;
+  binRange: [number, number];
+  source: string;
+}
+
+export interface ModelEvaluationMetrics {
+  sampleCount?: number;
+  positiveCount?: number;
+  accuracy?: number | null;
+  precision?: number | null;
+  recall?: number | null;
+  f1?: number | null;
+  rocAuc?: number | null;
+  brierScore?: number | null;
+  expectedCalibrationError?: number | null;
+  maxCalibrationError?: number | null;
+  calibrationCurve?: CalibrationBin[] | null;
+}
+
 export interface RULPrediction {
   equipmentId: string;
   estimatedDays: number;
-  confidenceLevel: number;     // 0–1
+  confidenceLevel: number | null; // 0–1 or null when uncalibrated
   lowerBound: number;          // days
   upperBound: number;          // days
   basisParameters: string[];   // which sensor params drove this estimate
@@ -142,7 +193,9 @@ export interface Prediction {
   timestamp: string;
   anomalyScore: number;        // 0–1
   riskScore: number;           // 0–100
-  predictionConfidence: number; // 0–1
+  predictionConfidence: number | null; // 0–1 or null when uncalibrated
+  uncertaintyEstimate?: UncertaintyEstimate | null;
+  modelEvaluation?: ModelEvaluationMetrics | null;
   faultPredictions: FaultPrediction[];
   faultDiagnosisSupported?: boolean;
   faultDiagnosisMessage?: string;
