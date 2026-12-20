@@ -81,7 +81,6 @@ const EQUIPMENT_TYPE_OPTIONS: Array<{ value: EquipmentType; label: string }> = [
   { value: 'cnc_machine', label: 'CNC machine' },
   { value: 'compressor', label: 'Compressor' },
   { value: 'robotic_arm', label: 'Robotic arm' },
-  { value: 'electric_motor', label: 'Electric motor' },
 ];
 
 interface CsvSensorSpec {

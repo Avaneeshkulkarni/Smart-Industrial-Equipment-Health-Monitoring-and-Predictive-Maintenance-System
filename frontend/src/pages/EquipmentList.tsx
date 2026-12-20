@@ -39,7 +39,7 @@ type SortDirection = 'asc' | 'desc';
 const ALL_VALUE = '__all__';
 const PAGE_SIZE = 10;
 
-const BASE_TYPE_OPTIONS = ['cnc_machine', 'compressor', 'pump', 'robotic_arm', 'electric_motor'];
+const BASE_TYPE_OPTIONS = ['cnc_machine', 'compressor', 'pump', 'robotic_arm'];
 
 export function EquipmentList(): React.ReactElement {
   const [search, setSearch] = useState('');

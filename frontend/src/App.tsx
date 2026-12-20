@@ -7,6 +7,7 @@ import { EquipmentDetails } from './pages/EquipmentDetails';
 import { EquipmentSimulation } from './pages/EquipmentSimulation';
 import { CustomDatasetUpload } from './pages/CustomDatasetUpload';
 import { AlertSettings } from './pages/AlertSettings';
+import { Faq } from './pages/Faq';
 import { DashboardLayout } from './layouts/DashboardLayout';
 
 // ─── Route guard — redirects to /login if not authenticated ──────────────────
@@ -23,6 +24,7 @@ function ProtectedLayout(): React.ReactElement {
         <Route path="equipment/:id" element={<EquipmentDetails />} />
         <Route path="upload-dataset" element={<CustomDatasetUpload />} />
         <Route path="alert-settings" element={<AlertSettings />} />
+        <Route path="faq"            element={<Faq />} />
         <Route path="*"              element={<Navigate to="dashboard" replace />} />
       </Routes>
     </DashboardLayout>

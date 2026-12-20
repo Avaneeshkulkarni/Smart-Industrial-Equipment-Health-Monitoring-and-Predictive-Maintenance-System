@@ -20,9 +20,9 @@ class Plant(Base):
 class Equipment(Base):
     __tablename__ = "equipment"
 
-    id = Column(String, primary_key=True)             # e.g. "MTR-001"
+    id = Column(String, primary_key=True)             # e.g. "CNC-001"
     name = Column(String, nullable=False)
-    type = Column(String, nullable=False)              # robotic_arm | electric_motor | pump | compressor | cnc_machine
+    type = Column(String, nullable=False)              # robotic_arm | pump | compressor | cnc_machine
     status = Column(String, nullable=False)            # healthy | warning | critical | offline
     health_score = Column(Float, nullable=False)       # 0–100
     plant = Column(String, nullable=False)             # FK to plants.id

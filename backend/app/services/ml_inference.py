@@ -5,8 +5,7 @@ Manages genuine machine learning models for:
 1. Robotic Arm (`robotic_arm`): XGBoost + Isolation Forest + Temporal LSTM
 2. CNC Machine (`cnc_machine`): XGBoost + Isolation Forest + Keras LSTM bundle
 3. Compressor (`compressor`): XGBoost + Isolation Forest + Keras LSTM bundle
-4. Electric Motor (`electric_motor`): Explicitly unavailable (awaiting training artifact)
-5. Pump (`pump`): Explicitly unavailable (awaiting training artifact)
+4. Pump (`pump`): XGBoost + Isolation Forest + Keras LSTM bundle
 
 Rule: ZERO mock, dummy, placeholder, or synthetic data.
 If a model artifact is unavailable, state it explicitly.
@@ -1118,8 +1117,6 @@ class ModelRegistry:
             return "cnc_machine"
         if t in ["compressor", "comp"]:
             return "compressor"
-        if t in ["electric_motor", "motor"]:
-            return "electric_motor"
         if t in ["pump", "centrifugal_pump"]:
             return "pump"
         return t
@@ -1176,11 +1173,6 @@ class ModelRegistry:
                 "modelType": "Tri-Signal (XGBoost + Isolation Forest + LSTM)",
                 "artifact": "robotic_arm_models/",
                 "description": "6-Axis articulated industrial robot multi-signal inference",
-            },
-            "electric_motor": {
-                "available": False,
-                "status": "blocked",
-                "reason": "No real model artifact available on disk. Awaiting Colab training pipeline.",
             },
         }
 

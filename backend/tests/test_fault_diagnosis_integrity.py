@@ -142,7 +142,6 @@ def run_tests() -> None:
             ("CMP-TEST", "Test Compressor", "compressor", 85.0),
             ("PMP-TEST", "Test Pump", "pump", 78.0),
             ("ARM-TEST", "Test Arm", "robotic_arm", 92.0),
-            ("MTR-TEST", "Test Motor", "electric_motor", 65.0),
         ]
         for eid, name, etype, health in machines:
             db.add(
@@ -214,8 +213,7 @@ def run_tests() -> None:
             )
             assert payload["faultDiagnosisSupported"] is False
             assert payload["faultDiagnosisMessage"] == predictions_api.FAULT_DIAGNOSIS_UNAVAILABLE_MSG
-            expected_available = etype != "electric_motor"
-            assert payload["available"] is expected_available
+            assert payload["available"] is True
 
         # Verify normal direct inference endpoints never emit fault diagnosis fields
         direct_sample = {

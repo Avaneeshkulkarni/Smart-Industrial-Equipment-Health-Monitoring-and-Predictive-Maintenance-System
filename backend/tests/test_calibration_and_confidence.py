@@ -226,7 +226,6 @@ def test_api_confidence_and_evaluation() -> None:
             ("CMP-CAL", "Compressor", "compressor"),
             ("PMP-CAL", "Pump", "pump"),
             ("ARM-CAL", "Arm", "robotic_arm"),
-            ("MTR-CAL", "Motor", "electric_motor"),
         ]
         for eid, name, etype in machines:
             db.add(

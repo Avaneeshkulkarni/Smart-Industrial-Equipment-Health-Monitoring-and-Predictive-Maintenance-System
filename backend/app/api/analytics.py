@@ -27,7 +27,6 @@ TYPE_DISPLAY_NAMES = {
     "compressor": "Compressors",
     "cnc_machine": "CNC Machines",
     "robotic_arm": "Robotic Arms",
-    "electric_motor": "Electric Motors",
 }
 
 
@@ -56,7 +55,7 @@ def get_analytics(db: Session = Depends(get_db)):
     live_data = {e.id: _get_live_health_for_equipment(e, db) for e in equipment}
 
     healthy = sum(1 for e in equipment if live_data[e.id][1] == "healthy")
-    warning = sum(1 for e in equipment if live_data[e.id][1] == "warning")
+    warning = sum(1 for e in equipment if live_data[e.id][1] in ("warning", "degrading"))
     critical = sum(1 for e in equipment if live_data[e.id][1] == "critical")
     offline = sum(1 for e in equipment if live_data[e.id][1] == "offline")
     avg_health = round(sum(live_data[e.id][0] for e in equipment) / total, 1)
@@ -102,7 +101,7 @@ def get_analytics(db: Session = Depends(get_db)):
             avgHealth=avg_h,
             count=count,
             criticalCount=sum(1 for e in equip_of_type if live_data[e.id][1] == "critical"),
-            warningCount=sum(1 for e in equip_of_type if live_data[e.id][1] == "warning"),
+            warningCount=sum(1 for e in equip_of_type if live_data[e.id][1] in ("warning", "degrading")),
         ))
 
     # Health distribution

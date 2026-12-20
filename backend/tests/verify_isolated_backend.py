@@ -223,12 +223,12 @@ def main() -> int:
             by_type.setdefault(item["type"], item["id"])
         print(f"[PASS] Fleet types present: {sorted(by_type.keys())} (count={len(fleet)})")
 
-        # 2. All 5 equipment types details, ?window=24H readings + timestamp validation, & predictions
+        # 2. All 4 equipment types details, ?window=24H readings + timestamp validation, & predictions
         now_utc = datetime.now(timezone.utc)
         window_start_floor = now_utc - timedelta(hours=24, minutes=5)
         window_end_ceil = now_utc + timedelta(minutes=2)
 
-        for tname in ("cnc_machine", "compressor", "pump", "robotic_arm", "electric_motor"):
+        for tname in ("cnc_machine", "compressor", "pump", "robotic_arm"):
             eid = by_type[tname]
             st_d, _ = _http_json(base_url, "GET", f"/api/equipment/{eid}")
             st_h, rds = _http_json(base_url, "GET", f"/api/equipment/{eid}/readings?window=24H")
@@ -246,9 +246,8 @@ def main() -> int:
                 f"{eid} 24H timestamps out of window bounds: {min_ts.isoformat()}..{max_ts.isoformat()}",
             )
             _require(isinstance(lat, list) and len(lat) == 1, f"Expected single latest reading for {eid}")
-            expected_avail = tname != "electric_motor"
             _require(
-                bool(pred.get("available")) == expected_avail,
+                bool(pred.get("available")) is True,
                 f"{tname} prediction available mismatch: {pred}",
             )
             _require(
@@ -260,16 +259,12 @@ def main() -> int:
                 f"capped={len(rds)==500}, available={pred.get('available')}, health={pred.get('healthScore')}"
             )
 
-        # 3. ML status + single-observation inference (all 4 active + 2 blocked/unsupported)
+        # 3. ML status + single-observation inference (all 4 active + unsupported check)
         st_s, ml_status = _http_json(base_url, "GET", "/api/ml/status")
         _require(st_s == 200, f"/api/ml/status failed: {st_s}")
         models = ml_status.get("models", ml_status)
         for tname in ("cnc_machine", "compressor", "pump", "robotic_arm"):
             _require(models[tname]["available"] is True, f"Expected {tname} available=True")
-        _require(
-            models["electric_motor"]["available"] is False and models["electric_motor"]["status"] == "blocked",
-            "Expected electric_motor blocked",
-        )
 
         sample = {
             "vibration_rms": 2.4,
@@ -290,7 +285,7 @@ def main() -> int:
             )
             print(f"[PASS] POST /api/ml/predict/{tname}: healthScore={res_i.get('healthScore')}, signals={list(sigs.keys())}")
 
-        for blocked in ("electric_motor", "hydraulic_press"):
+        for blocked in ("hydraulic_press",):
             st_b, res_b = _http_json(base_url, "POST", f"/api/ml/predict/{blocked}", sample)
             _require(st_b == 404, f"Expected 404 for {blocked}, got {st_b}: {res_b}")
             print(f"[PASS] POST /api/ml/predict/{blocked}: status=404 (no fallback synthesis)")

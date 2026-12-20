@@ -76,7 +76,6 @@ DEFAULT_RECOMMENDED_ACTIONS: Dict[str, str] = {
     "compressor": "Check cooling/intercooler performance, inspect oil lubrication levels and discharge valve seating, and verify pressure relief operation.",
     "cnc_machine": "Halt cutting cycle safely, inspect spindle bearings and tool wear index, and verify coolant flow and thermal stability.",
     "robotic_arm": "Pause automated cell cycle, inspect joint actuator temperatures and gearbox backlash, and verify pneumatic line pressure.",
-    "electric_motor": "Check motor winding cooling airflow, inspect bearing lubrication, and verify phase current balance.",
 }
 
 _locks_guard = threading.Lock()
@@ -102,8 +101,6 @@ def _normalize_type(raw_type: str) -> str:
         return "compressor"
     if t in ("pump", "centrifugal_pump"):
         return "pump"
-    if t in ("electric_motor", "motor"):
-        return "electric_motor"
     return t
 
 
@@ -185,7 +182,7 @@ def evaluate_equipment_condition(
                 f"{label} reached critical level ({num_val:.2f} {unit} {comparator} {crit_t} {unit})."
             )
 
-    # Fallback snapshot if no threshold specs matched (e.g. electric_motor)
+    # Fallback snapshot if no threshold specs matched
     if not sensor_rows and isinstance(sensor_values, dict):
         for k, v in list(sensor_values.items())[:8]:
             if isinstance(v, (int, float)):

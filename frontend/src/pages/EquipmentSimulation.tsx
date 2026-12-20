@@ -221,7 +221,6 @@ function normalizeModelLookupKey(rawType: string): string {
   if (lower.includes('compressor')) return 'compressor';
   if (lower.includes('pump')) return 'pump';
   if (lower.includes('robot') || lower.includes('arm')) return 'robotic_arm';
-  if (lower.includes('motor')) return 'electric_motor';
   return lower;
 }
 

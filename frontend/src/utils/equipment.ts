@@ -7,7 +7,6 @@ const TYPE_LABELS: Record<string, string> = {
   pump: 'Centrifugal pump',
   compressor: 'Compressor',
   robotic_arm: 'Robotic arm',
-  electric_motor: 'Electric motor',
 };
 
 export const CONDITION_PRIORITY: Record<NormalizedCondition, number> = {
@@ -21,6 +20,9 @@ export const CONDITION_PRIORITY: Record<NormalizedCondition, number> = {
 export function normalizeEquipmentCondition(status: unknown): NormalizedCondition {
   if (typeof status !== 'string') return 'unknown';
   const normalized = status.trim().toLowerCase();
+  if (normalized === 'degrading') {
+    return 'warning';
+  }
   if (
     normalized === 'healthy' ||
     normalized === 'warning' ||

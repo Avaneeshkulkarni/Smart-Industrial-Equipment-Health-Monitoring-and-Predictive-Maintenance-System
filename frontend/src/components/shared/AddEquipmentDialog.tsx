@@ -56,7 +56,6 @@ const TYPE_OPTIONS: Array<{ value: EquipmentType; label: string }> = [
   { value: 'pump', label: 'Centrifugal pump' },
   { value: 'compressor', label: 'Compressor' },
   { value: 'robotic_arm', label: 'Robotic arm' },
-  { value: 'electric_motor', label: 'Electric motor' },
 ];
 
 export function AddEquipmentDialog({

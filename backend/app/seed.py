@@ -41,26 +41,9 @@ PLANTS = [
 
 
 # =============================================================================
-# Equipment — 12 machines, 3 per type (identical to frontend src/data/equipment.ts)
+# Equipment — 11 machines across 4 ML-backed types
 # =============================================================================
 EQUIPMENT = [
-    # ─── Electric Motors ─────────────────────────────────────────────
-    Equipment(id="MTR-001", name="Motor Alpha", type="electric_motor", status="healthy", health_score=92,
-              plant="plant-1", location="Bay A, Line 1", install_date="2021-03-15",
-              last_maintenance_date="2026-06-10", next_maintenance_date="2026-12-10",
-              model="ABB M3BP 315", manufacturer="ABB", serial_number="SN-MTR-001-A",
-              rated_power=110, operating_hours=14820, tags=["production", "line-1", "critical-asset"]),
-    Equipment(id="MTR-002", name="Motor Beta", type="electric_motor", status="warning", health_score=78,
-              plant="plant-1", location="Bay A, Line 2", install_date="2020-08-22",
-              last_maintenance_date="2026-01-15", next_maintenance_date="2026-07-15",
-              model="Siemens 1LE1 315", manufacturer="Siemens", serial_number="SN-MTR-002-B",
-              rated_power=90, operating_hours=22450, tags=["production", "line-2", "overdue-maintenance"]),
-    Equipment(id="MTR-003", name="Motor Gamma", type="electric_motor", status="healthy", health_score=95,
-              plant="plant-1", location="Bay B, Line 1", install_date="2023-01-10",
-              last_maintenance_date="2026-08-01", next_maintenance_date="2027-02-01",
-              model="WEG W22 355", manufacturer="WEG", serial_number="SN-MTR-003-C",
-              rated_power=132, operating_hours=6210, tags=["production", "line-1"]),
-
     # ─── Pumps ───────────────────────────────────────────────────────
     Equipment(id="PMP-001", name="Pump Alpha", type="pump", status="healthy", health_score=88,
               plant="plant-1", location="Utility Room, Bay C", install_date="2022-05-20",
@@ -130,9 +113,6 @@ EQUIPMENT = [
 # Current Sensor Readings (identical to frontend src/data/sensorData.ts)
 # =============================================================================
 CURRENT_READINGS = [
-    SensorReading(timestamp=now, equipment_id="MTR-001", values={"temperature": 62.4, "vibration": 1.82, "current": 87.3, "voltage": 400, "rpm": 2985, "power": 34.8}),
-    SensorReading(timestamp=now, equipment_id="MTR-002", values={"temperature": 83.7, "vibration": 4.51, "current": 138.2, "voltage": 398, "rpm": 2920, "power": 54.8}),
-    SensorReading(timestamp=now, equipment_id="MTR-003", values={"temperature": 55.1, "vibration": 1.12, "current": 72.4, "voltage": 401, "rpm": 2990, "power": 29.0}),
     SensorReading(timestamp=now, equipment_id="PMP-001", values={"temperature": 48.3, "vibration": 2.14, "pressure": 8.2, "flowRate": 95.4, "current": 68.1, "rpm": 1480}),
     SensorReading(timestamp=now, equipment_id="PMP-002", values={"temperature": 71.8, "vibration": 6.87, "pressure": 5.1, "flowRate": 14.3, "current": 128.4, "rpm": 1390}),
     SensorReading(timestamp=now, equipment_id="PMP-003", values={"temperature": 41.2, "vibration": 1.38, "pressure": 10.4, "flowRate": 118.7, "current": 52.3, "rpm": 1490}),
@@ -193,16 +173,6 @@ def generate_history(
 
 # Historical data configuration — matches frontend's mockHistoricalData exactly
 HISTORICAL_CONFIG = [
-    # Motors
-    ("MTR-001", "temperature", 62, "stable"),
-    ("MTR-001", "vibration", 1.8, "stable"),
-    ("MTR-001", "current", 87, "stable"),
-    ("MTR-002", "temperature", 75, "drifting"),
-    ("MTR-002", "vibration", 3.8, "drifting"),
-    ("MTR-002", "current", 128, "drifting"),
-    ("MTR-003", "temperature", 55, "stable"),
-    ("MTR-003", "vibration", 1.1, "stable"),
-    ("MTR-003", "current", 72, "stable"),
     # Pumps
     ("PMP-001", "vibration", 2.1, "stable"),
     ("PMP-001", "pressure", 8.2, "stable"),
@@ -274,20 +244,6 @@ ALERTS = [
           message="Discharge pressure at 24.8 bar exceeds warning threshold (22 bar). Combined with high temperature, pressure relief valve may activate. Inspect pressure regulation.",
           parameter_key="pressure", parameter_value=24.8, threshold=22,
           triggered_at=iso_ago(minutes=50)),
-    Alert(id="ALT-005", equipment_id="MTR-002", equipment_name="Motor Beta",
-          severity="warning", status="active",
-          title="Elevated Temperature — Thermal Drift",
-          message="Motor winding temperature at 83.7°C has crossed warning threshold (80°C) and is showing an upward trend over the past 8 hours. Inspect cooling fan and ventilation.",
-          parameter_key="temperature", parameter_value=83.7, threshold=80,
-          triggered_at=iso_ago(hours=8)),
-    Alert(id="ALT-006", equipment_id="MTR-002", equipment_name="Motor Beta",
-          severity="warning", status="acknowledged",
-          title="Vibration Above Warning Threshold",
-          message="Vibration at 4.51 mm/s exceeds warning threshold (4.0 mm/s). Possible bearing wear or rotor imbalance. Schedule vibration analysis.",
-          parameter_key="vibration", parameter_value=4.51, threshold=4.0,
-          triggered_at=iso_ago(hours=12),
-          acknowledged_at=iso_ago(hours=10),
-          acknowledged_by="J. Patel"),
     Alert(id="ALT-007", equipment_id="CMP-001", equipment_name="Compressor Alpha",
           severity="warning", status="active",
           title="Rising Temperature — Gradual Drift",
@@ -300,12 +256,6 @@ ALERTS = [
           message="Tool wear index at 0.74 has exceeded warning threshold (0.70). Tool change recommended before next production run to prevent dimensional errors and spindle overloading.",
           parameter_key="toolWear", parameter_value=0.74, threshold=0.70,
           triggered_at=iso_ago(hours=3)),
-    Alert(id="ALT-009", equipment_id="MTR-001", equipment_name="Motor Alpha",
-          severity="info", status="resolved",
-          title="Scheduled Maintenance Completed",
-          message="Planned preventive maintenance completed on 2026-06-10. Bearings lubricated, cooling system cleaned, electrical connections inspected.",
-          triggered_at=iso_ago(days=90),
-          resolved_at=iso_ago(days=89)),
     Alert(id="ALT-010", equipment_id="PMP-001", equipment_name="Pump Alpha",
           severity="warning", status="resolved",
           title="Pressure Fluctuation Detected (Resolved)",
@@ -320,42 +270,6 @@ ALERTS = [
 # Predictions (identical to frontend src/data/predictions.ts)
 # =============================================================================
 PREDICTIONS = [
-    Prediction(equipment_id="MTR-001", timestamp=now, anomaly_score=0.08, risk_score=12, prediction_confidence=0.87,
-               fault_predictions=[
-                   {"failureMode": "Bearing Wear", "probability": 0.05, "confidenceInterval": [0.02, 0.09]},
-                   {"failureMode": "Overheating", "probability": 0.04, "confidenceInterval": [0.01, 0.08]},
-                   {"failureMode": "Rotor Imbalance", "probability": 0.03, "confidenceInterval": [0.01, 0.06]},
-                   {"failureMode": "Shaft Misalignment", "probability": 0.02, "confidenceInterval": [0.00, 0.05]},
-                   {"failureMode": "Electrical Fault", "probability": 0.02, "confidenceInterval": [0.00, 0.04]},
-                   {"failureMode": "Excessive Vibration", "probability": 0.02, "confidenceInterval": [0.00, 0.04]},
-               ],
-               rul={"equipmentId": "MTR-001", "estimatedDays": 210, "confidenceLevel": 0.84,
-                    "lowerBound": 185, "upperBound": 240, "basisParameters": ["temperature", "vibration", "current"], "timestamp": now}),
-
-    Prediction(equipment_id="MTR-002", timestamp=now, anomaly_score=0.42, risk_score=51, prediction_confidence=0.76,
-               fault_predictions=[
-                   {"failureMode": "Bearing Wear", "probability": 0.38, "confidenceInterval": [0.28, 0.49]},
-                   {"failureMode": "Excessive Vibration", "probability": 0.34, "confidenceInterval": [0.24, 0.45]},
-                   {"failureMode": "Overheating", "probability": 0.28, "confidenceInterval": [0.19, 0.38]},
-                   {"failureMode": "Shaft Misalignment", "probability": 0.18, "confidenceInterval": [0.10, 0.27]},
-                   {"failureMode": "Rotor Imbalance", "probability": 0.12, "confidenceInterval": [0.06, 0.20]},
-                   {"failureMode": "Electrical Fault", "probability": 0.07, "confidenceInterval": [0.02, 0.14]},
-               ],
-               rul={"equipmentId": "MTR-002", "estimatedDays": 62, "confidenceLevel": 0.71,
-                    "lowerBound": 45, "upperBound": 85, "basisParameters": ["temperature", "vibration"], "timestamp": now}),
-
-    Prediction(equipment_id="MTR-003", timestamp=now, anomaly_score=0.05, risk_score=7, prediction_confidence=0.91,
-               fault_predictions=[
-                   {"failureMode": "Bearing Wear", "probability": 0.03, "confidenceInterval": [0.01, 0.06]},
-                   {"failureMode": "Overheating", "probability": 0.02, "confidenceInterval": [0.00, 0.05]},
-                   {"failureMode": "Rotor Imbalance", "probability": 0.02, "confidenceInterval": [0.00, 0.04]},
-                   {"failureMode": "Shaft Misalignment", "probability": 0.01, "confidenceInterval": [0.00, 0.03]},
-                   {"failureMode": "Electrical Fault", "probability": 0.01, "confidenceInterval": [0.00, 0.03]},
-                   {"failureMode": "Excessive Vibration", "probability": 0.01, "confidenceInterval": [0.00, 0.02]},
-               ],
-               rul={"equipmentId": "MTR-003", "estimatedDays": 285, "confidenceLevel": 0.91,
-                    "lowerBound": 260, "upperBound": 315, "basisParameters": ["temperature", "vibration", "current"], "timestamp": now}),
-
     Prediction(equipment_id="PMP-001", timestamp=now, anomaly_score=0.15, risk_score=22, prediction_confidence=0.83,
                fault_predictions=[
                    {"failureMode": "Cavitation", "probability": 0.08, "confidenceInterval": [0.03, 0.15]},
@@ -509,13 +423,6 @@ RECOMMENDATIONS = [
         based_on=["ALT-003", "ALT-004"],
         created_at=iso_ago(minutes=30)),
     MaintenanceRecommendation(
-        id="REC-003", equipment_id="MTR-002",
-        title="Bearing Inspection & Cooling System Check",
-        description="Elevated temperature (83.7°C) with upward trend and vibration above threshold suggest bearing wear and cooling degradation. Schedule vibration analysis and thermal imaging. Check cooling fins and bearing lubrication before next scheduled maintenance window.",
-        priority="high", estimated_cost=1200, estimated_downtime=4,
-        based_on=["ALT-005", "ALT-006"],
-        created_at=iso_ago(hours=6)),
-    MaintenanceRecommendation(
         id="REC-004", equipment_id="CMP-001",
         title="Intercooler Inspection & Oil Change",
         description="Temperature rising trend (currently 87.4°C). Lubrication failure is the most probable cause. Perform oil analysis, check oil filter, inspect intercooler for fouling. Change oil if contaminated. Monitor temperature trend for next 24h.",
@@ -542,11 +449,6 @@ WORK_ORDERS = [
               priority="critical", status="pending", technician="B. Singh",
               created_date=d(0), scheduled_date=d(0), estimated_duration=24,
               notes="Equipment shut down. Awaiting safety clearance before entry."),
-    WorkOrder(id="WO-003", equipment_id="MTR-002", equipment_name="Motor Beta",
-              issue="Bearing inspection and cooling system maintenance",
-              priority="high", status="scheduled", technician="J. Patel",
-              created_date=d(-1), scheduled_date=d(2), estimated_duration=4,
-              notes="Parts ordered. Scheduled for weekend maintenance window."),
     WorkOrder(id="WO-004", equipment_id="CMP-001", equipment_name="Compressor Alpha",
               issue="Intercooler inspection and oil change — rising temperature",
               priority="high", status="scheduled", technician="M. Chen",
@@ -557,11 +459,6 @@ WORK_ORDERS = [
               priority="medium", status="pending",
               created_date=d(0), scheduled_date=d(1), estimated_duration=1,
               notes="Replacement tooling in stock. Schedule change during next shift break."),
-    WorkOrder(id="WO-006", equipment_id="MTR-001", equipment_name="Motor Alpha",
-              issue="Scheduled semi-annual preventive maintenance",
-              priority="low", status="scheduled", technician="J. Patel",
-              created_date=d(-30), scheduled_date=d(30), estimated_duration=6,
-              notes="Part of standard PM program. No fault indications."),
     WorkOrder(id="WO-007", equipment_id="PMP-001", equipment_name="Pump Alpha",
               issue="Annual seal inspection and bearing lubrication",
               priority="low", status="completed", technician="A. Rodriguez",
@@ -575,10 +472,6 @@ WORK_ORDERS = [
 ]
 
 MAINTENANCE_HISTORY = [
-    MaintenanceRecord(id="MH-001", equipment_id="MTR-001", type="preventive",
-                      description="Semi-annual PM: bearing lubrication, cooling system cleaning, electrical connections checked",
-                      performed_by="J. Patel", date="2026-06-10", duration=5, cost=420,
-                      findings="All within spec. Slight dust accumulation on cooling fins — cleaned."),
     MaintenanceRecord(id="MH-002", equipment_id="PMP-002", type="corrective",
                       description="Seal replacement after minor leakage detected",
                       performed_by="A. Rodriguez", date="2025-11-30", duration=6, cost=1100,

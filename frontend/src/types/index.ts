@@ -8,8 +8,7 @@ export type EquipmentType =
   | 'robotic_arm'
   | 'pump'
   | 'compressor'
-  | 'cnc_machine'
-  | 'electric_motor';
+  | 'cnc_machine';
 
 export type EquipmentStatus = 'healthy' | 'warning' | 'critical' | 'offline';
 

@@ -12,6 +12,7 @@ import {
   Monitor,
   LogOut,
   FileSpreadsheet,
+  HelpCircle,
   WifiOff,
   Radio,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ const NAV_ITEMS = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Overview', end: true },
   { to: '/equipment', icon: Cpu, label: 'Equipment', end: false },
   { to: '/alert-settings', icon: Mail, label: 'Email alerts', end: true },
+  { to: '/faq', icon: HelpCircle, label: 'FAQ', end: true },
 ];
 
 const ROLE_LABELS: Record<string, string> = {
@@ -101,6 +103,7 @@ function resolvePageTitle(pathname: string): string {
   if (pathname.startsWith('/equipment')) return 'Equipment';
   if (pathname.startsWith('/upload-dataset')) return 'Dataset analysis';
   if (pathname.startsWith('/alert-settings')) return 'Email alerts';
+  if (pathname.startsWith('/faq')) return 'FAQ';
   return 'PredictX';
 }
 

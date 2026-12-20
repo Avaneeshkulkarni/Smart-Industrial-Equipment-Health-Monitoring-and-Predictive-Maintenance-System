@@ -51,7 +51,6 @@ SUPPORTED_EQUIPMENT_TYPES = {
     "compressor": "CMP",
     "pump": "PMP",
     "robotic_arm": "ARM",
-    "electric_motor": "MTR",
 }
 
 
@@ -560,7 +559,7 @@ async def upload_equipment_dataset(
         summary_payload["dataSource"] = _serialize_data_source(ds).model_dump()
         return summary_payload
 
-    # Equipment type has no trained ML model on disk (e.g., electric_motor)
+    # Equipment type has no trained ML model on disk
     equip.status = "offline"
     db.commit()
     return {

@@ -1,4 +1,4 @@
-import { Activity, Gauge, Wind, Cpu, Bot, Zap } from 'lucide-react';
+import { Activity, Gauge, Wind, Cpu, Bot } from 'lucide-react';
 import type { EquipmentType, SensorParameter } from '../types';
 
 /**
@@ -7,7 +7,7 @@ import type { EquipmentType, SensorParameter } from '../types';
  * IMPORTANT: To add a new equipment type in the future (e.g. Gearbox, Conveyor,
  * Generator, Transformer), add ONE entry here. No new page/dashboard components needed.
  *
- * Active equipment types: robotic_arm | electric_motor | pump | compressor | cnc_machine
+ * Active equipment types: robotic_arm | pump | compressor | cnc_machine
  */
 
 export interface EquipmentConfigEntry {
@@ -390,64 +390,6 @@ const equipmentConfig: EquipmentConfig = {
     ],
   },
 
-  // ---------------------------------------------------------------------------
-  // ELECTRIC MOTOR
-  // Verified seeded telemetry keys (backend/app/seed.py):
-  // temperature, vibration, current, voltage, rpm, power.
-  // No engineering thresholds/operating ranges are fabricated here.
-  // ---------------------------------------------------------------------------
-  electric_motor: {
-    type: 'electric_motor',
-    displayName: 'Electric Motor',
-    description: 'Three-phase AC induction motor for industrial drive applications.',
-    icon: Zap,
-    idPrefix: 'MTR',
-    parameters: [
-      {
-        key: 'temperature',
-        label: 'Winding Temperature',
-        unit: '°C',
-        category: 'thermal',
-        decimalPlaces: 1,
-      },
-      {
-        key: 'vibration',
-        label: 'Vibration',
-        unit: 'mm/s',
-        category: 'mechanical',
-        decimalPlaces: 2,
-      },
-      {
-        key: 'current',
-        label: 'Current',
-        unit: 'A',
-        category: 'electrical',
-        decimalPlaces: 1,
-      },
-      {
-        key: 'voltage',
-        label: 'Voltage',
-        unit: 'V',
-        category: 'electrical',
-        decimalPlaces: 0,
-      },
-      {
-        key: 'rpm',
-        label: 'Speed',
-        unit: 'RPM',
-        category: 'mechanical',
-        decimalPlaces: 0,
-      },
-      {
-        key: 'power',
-        label: 'Power',
-        unit: 'kW',
-        category: 'electrical',
-        decimalPlaces: 1,
-      },
-    ],
-    failureModes: [],
-  },
 };
 
 export default equipmentConfig;
