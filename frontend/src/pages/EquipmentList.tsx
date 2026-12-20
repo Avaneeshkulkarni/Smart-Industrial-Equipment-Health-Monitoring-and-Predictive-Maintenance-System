@@ -89,6 +89,7 @@ export function EquipmentList(): React.ReactElement {
     const base: { value: NormalizedCondition; label: string }[] = [
       { value: 'healthy', label: 'Healthy' },
       { value: 'warning', label: 'Warning' },
+      { value: 'degrading', label: 'Degrading' },
       { value: 'critical', label: 'Critical' },
       { value: 'offline', label: 'Offline' },
     ];

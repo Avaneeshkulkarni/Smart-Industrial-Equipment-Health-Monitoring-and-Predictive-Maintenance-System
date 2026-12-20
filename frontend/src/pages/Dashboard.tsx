@@ -67,7 +67,7 @@ export function Dashboard(): React.ReactElement {
     if (activeTab === 'attention') {
       return sortedFleet.filter((eq) => {
         const cond = normalizeEquipmentCondition(eq.status);
-        return cond === 'critical' || cond === 'warning' || cond === 'unknown';
+        return cond === 'critical' || cond === 'degrading' || cond === 'warning' || cond === 'unknown';
       });
     }
     return sortedFleet;
@@ -90,6 +90,13 @@ export function Dashboard(): React.ReactElement {
         count: summary.warning,
         pct: Math.round((summary.warning / summary.total) * 100),
         color: palette.warning,
+      },
+      {
+        key: 'degrading',
+        label: 'Degrading',
+        count: summary.degrading,
+        pct: Math.round((summary.degrading / summary.total) * 100),
+        color: isDark ? '#fb923c' : '#ea580c',
       },
       {
         key: 'critical',
@@ -122,10 +129,11 @@ export function Dashboard(): React.ReactElement {
     if (isLoading && !hasData) return 'Loading fleet…';
     if (error && !hasData) return 'Fleet data unavailable';
     const parts: string[] = [];
+    if (summary.degrading > 0) parts.push(`${summary.degrading} degrading`);
     if (summary.offline > 0) parts.push(`${summary.offline} offline`);
     if (summary.unknown > 0) parts.push(`${summary.unknown} unknown`);
     return parts.length > 0 ? parts.join(' · ') : '0 offline';
-  }, [isLoading, hasData, error, summary.offline, summary.unknown]);
+  }, [isLoading, hasData, error, summary.degrading, summary.offline, summary.unknown]);
 
   const formatShareContext = (count: number): string => {
     if (isLoading && !hasData) return 'Loading…';

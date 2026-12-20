@@ -10,7 +10,7 @@ export type EquipmentType =
   | 'compressor'
   | 'cnc_machine';
 
-export type EquipmentStatus = 'healthy' | 'warning' | 'critical' | 'offline';
+export type EquipmentStatus = 'healthy' | 'warning' | 'degrading' | 'critical' | 'offline';
 
 export interface Plant {
   id: string;

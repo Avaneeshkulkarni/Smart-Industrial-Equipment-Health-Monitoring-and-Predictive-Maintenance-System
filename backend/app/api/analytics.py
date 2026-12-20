@@ -104,20 +104,24 @@ def get_analytics(db: Session = Depends(get_db)):
             warningCount=sum(1 for e in equip_of_type if live_data[e.id][1] in ("warning", "degrading")),
         ))
 
-    # Health distribution
+    # Health distribution (continuous intervals so decimal scores like 89.2 are never dropped)
     ranges = [
-        ("0\u201349", 0, 49),
-        ("50\u201369", 50, 69),
-        ("70\u201379", 70, 79),
-        ("80\u201389", 80, 89),
-        ("90\u2013100", 90, 100),
+        ("0\u201349", 0.0, 50.0, False),
+        ("50\u201369", 50.0, 70.0, False),
+        ("70\u201379", 70.0, 80.0, False),
+        ("80\u201389", 80.0, 90.0, False),
+        ("90\u2013100", 90.0, 100.0, True),
     ]
     health_dist = [
         HealthDistributionPointSchema(
             range=label,
-            count=sum(1 for e in equipment if lo <= live_data[e.id][0] <= hi),
+            count=sum(
+                1
+                for e in equipment
+                if (lo <= live_data[e.id][0] <= hi if inclusive_hi else lo <= live_data[e.id][0] < hi)
+            ),
         )
-        for label, lo, hi in ranges
+        for label, lo, hi, inclusive_hi in ranges
     ]
 
     return {

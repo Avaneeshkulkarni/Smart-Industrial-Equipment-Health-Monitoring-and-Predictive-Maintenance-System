@@ -1,6 +1,6 @@
 import type { Equipment } from '../types';
 
-export type NormalizedCondition = 'healthy' | 'warning' | 'critical' | 'offline' | 'unknown';
+export type NormalizedCondition = 'healthy' | 'warning' | 'degrading' | 'critical' | 'offline' | 'unknown';
 
 const TYPE_LABELS: Record<string, string> = {
   cnc_machine: 'CNC machine',
@@ -11,21 +11,20 @@ const TYPE_LABELS: Record<string, string> = {
 
 export const CONDITION_PRIORITY: Record<NormalizedCondition, number> = {
   critical: 0,
-  warning: 1,
-  unknown: 2,
-  offline: 3,
-  healthy: 4,
+  degrading: 1,
+  warning: 2,
+  unknown: 3,
+  offline: 4,
+  healthy: 5,
 };
 
 export function normalizeEquipmentCondition(status: unknown): NormalizedCondition {
   if (typeof status !== 'string') return 'unknown';
   const normalized = status.trim().toLowerCase();
-  if (normalized === 'degrading') {
-    return 'warning';
-  }
   if (
     normalized === 'healthy' ||
     normalized === 'warning' ||
+    normalized === 'degrading' ||
     normalized === 'critical' ||
     normalized === 'offline'
   ) {
@@ -58,6 +57,7 @@ export interface FleetSummary {
   total: number;
   healthy: number;
   warning: number;
+  degrading: number;
   critical: number;
   offline: number;
   unknown: number;
@@ -67,6 +67,7 @@ export interface FleetSummary {
 export function computeFleetSummary(equipment: Equipment[]): FleetSummary {
   let healthy = 0;
   let warning = 0;
+  let degrading = 0;
   let critical = 0;
   let offline = 0;
   let unknown = 0;
@@ -75,6 +76,7 @@ export function computeFleetSummary(equipment: Equipment[]): FleetSummary {
     const cond = normalizeEquipmentCondition(eq.status);
     if (cond === 'healthy') healthy += 1;
     else if (cond === 'warning') warning += 1;
+    else if (cond === 'degrading') degrading += 1;
     else if (cond === 'critical') critical += 1;
     else if (cond === 'offline') offline += 1;
     else unknown += 1;
@@ -84,10 +86,11 @@ export function computeFleetSummary(equipment: Equipment[]): FleetSummary {
     total: equipment.length,
     healthy,
     warning,
+    degrading,
     critical,
     offline,
     unknown,
-    attentionCount: critical + warning + unknown,
+    attentionCount: critical + degrading + warning + unknown,
   };
 }
 

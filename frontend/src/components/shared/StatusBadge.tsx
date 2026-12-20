@@ -15,6 +15,7 @@ interface StatusBadgeProps {
 const STATUS_LABELS: Record<StatusValue, string> = {
   healthy: 'Healthy',
   warning: 'Warning',
+  degrading: 'Degrading',
   critical: 'Critical',
   offline: 'Offline',
   unknown: 'Unknown',
@@ -30,6 +31,11 @@ const STATUS_STYLES: Record<StatusValue, { text: string; dot: string; border: st
   warning: {
     text: 'text-[var(--status-warning-text)]',
     dot: 'bg-[var(--status-warning-dot)]',
+    border: 'border-[var(--border-default)]',
+  },
+  degrading: {
+    text: 'text-orange-600 dark:text-orange-400',
+    dot: 'bg-orange-500',
     border: 'border-[var(--border-default)]',
   },
   critical: {
