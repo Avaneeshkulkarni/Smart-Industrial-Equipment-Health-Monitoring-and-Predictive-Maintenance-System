@@ -202,11 +202,15 @@ export interface Prediction {
   isRealModel?: boolean;
   modelArtifact?: string;
   healthScore?: number;
-  healthStatus?: 'Healthy' | 'Warning' | 'Degrading' | 'Critical';
+  healthStatus?: 'Healthy' | 'Warning' | 'Degrading' | 'Critical' | 'Unknown';
   decisionRule?: string;
   available?: boolean;
   message?: string;
   formula?: string;
+  partialModelAvailability?: boolean;
+  availableSignals?: string[];
+  missingSignals?: string[];
+  effectiveWeights?: Record<string, number>;
   signals?: {
     xgboost?: {
       probability: number;

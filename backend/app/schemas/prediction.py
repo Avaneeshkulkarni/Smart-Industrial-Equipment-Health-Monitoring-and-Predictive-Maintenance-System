@@ -44,5 +44,9 @@ class PredictionSchema(BaseModel):
     decisionRule: Optional[str] = None
     signals: Optional[Dict[str, Any]] = None
     formula: Optional[str] = None
+    partialModelAvailability: bool = False
+    availableSignals: list[str] = Field(default_factory=list)
+    missingSignals: list[str] = Field(default_factory=list)
+    effectiveWeights: Optional[Dict[str, float]] = None
     available: bool = True
     message: Optional[str] = None

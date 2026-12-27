@@ -126,7 +126,12 @@ def get_predictions(
                     "brierScore": meta.get("brierScore"),
                     "calibrationCurve": meta.get("calibrationCurve"),
                 }
-                rul = _compute_rul_from_health(equipment_id, result["healthScore"], confidence=None)
+                health_score = result.get("healthScore")
+                rul = (
+                    _compute_rul_from_health(equipment_id, health_score, confidence=None)
+                    if health_score is not None
+                    else None
+                )
 
                 if background_tasks is not None:
                     background_tasks.add_task(
@@ -137,7 +142,7 @@ def get_predictions(
                     equipmentId=equipment_id,
                     timestamp=datetime.utcnow().isoformat(),
                     anomalyScore=round(result["signals"]["isolationForest"]["anomalyRisk"] / 100.0, 3),
-                    riskScore=round(100.0 - result["healthScore"], 1),
+                    riskScore=round(100.0 - health_score, 1) if health_score is not None else None,
                     predictionConfidence=prediction_confidence,
                     uncertaintyEstimate=uncertainty,
                     modelEvaluation=model_evaluation,
@@ -147,11 +152,15 @@ def get_predictions(
                     rul=rul,
                     isRealModel=True,
                     modelArtifact=f"{norm_type} model artifact",
-                    healthScore=result["healthScore"],
-                    healthStatus=result["healthStatus"],
-                    decisionRule=result["decisionRule"],
-                    signals=result["signals"],
-                    formula=result["formula"],
+                    healthScore=health_score,
+                    healthStatus=result.get("healthStatus"),
+                    decisionRule=result.get("decisionRule"),
+                    signals=result.get("signals"),
+                    formula=result.get("formula"),
+                    partialModelAvailability=bool(result.get("partialModelAvailability", False)),
+                    availableSignals=list(result.get("availableSignals") or []),
+                    missingSignals=list(result.get("missingSignals") or []),
+                    effectiveWeights=result.get("effectiveWeights"),
                     available=True,
                 )
             except Exception as e:

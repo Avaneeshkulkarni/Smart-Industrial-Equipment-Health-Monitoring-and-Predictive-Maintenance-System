@@ -73,6 +73,10 @@ export interface MLPredictionResponse {
     };
   };
   formula?: string;
+  partialModelAvailability?: boolean;
+  availableSignals?: string[];
+  missingSignals?: string[];
+  effectiveWeights?: Record<string, number>;
   modelMetadata?: {
     accuracy?: number | null;
     precision?: number | null;

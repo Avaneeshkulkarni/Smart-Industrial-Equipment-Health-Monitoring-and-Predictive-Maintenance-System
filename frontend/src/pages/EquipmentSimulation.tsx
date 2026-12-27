@@ -820,6 +820,13 @@ function SimulationWorkspace({
               {activePrediction.formula && (
                 <p className="text-[11px] font-mono text-[var(--text-secondary)]">
                   Formula: {activePrediction.formula}
+                  {activePrediction.partialModelAvailability &&
+                    activePrediction.missingSignals &&
+                    activePrediction.missingSignals.length > 0 && (
+                      <span className="ml-2 text-amber-500">
+                        (Partial: missing {activePrediction.missingSignals.join(', ')})
+                      </span>
+                    )}
                 </p>
               )}
             </div>

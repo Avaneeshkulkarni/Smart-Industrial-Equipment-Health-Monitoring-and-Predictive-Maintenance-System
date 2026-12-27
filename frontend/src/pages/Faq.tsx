@@ -24,29 +24,22 @@ const FAQ_ITEMS: FaqItem[] = [
     categoryLabel: 'Formulas & Scoring',
     question: 'How is the Health Score calculated?',
     answer:
-      'PredictX computes a composite Health Score on a 0–100 scale by combining supervised failure probability from XGBoost, unsupervised anomaly deviation from Isolation Forest, and (for Compressor and Pump) temporal sequence risk from the LSTM. Values are clipped to [0, 100].',
+      'PredictX computes a unified Tri-Signal Multi-Fusion Health Score on a 0–100 scale across all four equipment types by combining XGBoost 24h failure risk (70%), LSTM temporal degradation risk (20%), and Isolation Forest anomaly risk (10%). If any model signal is unavailable, remaining weights are renormalized to sum to 1.0 and partial availability is flagged.',
     formulas: [
       {
-        label: 'CNC Machine & Robotic Arm',
-        expression: 'Health Score = clip(100 − 0.60 × R_XGB − 0.40 × R_anom, 0, 100)',
-      },
-      {
-        label: 'where R_XGB',
-        expression: 'R_XGB = 100 × p_XGB   (XGBoost 24h failure probability × 100)',
-      },
-      {
-        label: 'Compressor',
+        label: 'Unified Tri-Signal Fusion (All Equipment Types)',
         expression:
-          'Composite Risk = 0.60 × p_XGB + 0.30 × p_LSTM + 0.10 × (R_anom / 100)\nHealth Score = clip(100 − 100 × Composite Risk, 0, 100)',
+          'Composite Risk = 0.70 × X + 0.20 × L + 0.10 × A\nHealth Score = clip(100 − 100 × Composite Risk, 0, 100)',
       },
       {
-        label: 'Centrifugal Pump',
+        label: 'Normalized Signal Inputs [0, 1]',
         expression:
-          'Composite Risk = 0.75 × p_XGB + 0.15 × p_LSTM + 0.10 × (R_anom / 100)\nHealth Score = clip(100 − 100 × Composite Risk, 0, 100)',
+          'X = p_XGB (XGBoost 24h failure probability)\nL = p_LSTM (LSTM temporal degradation risk)\nA = R_anom / 100 (Isolation Forest normalized anomaly risk)',
       },
     ],
     notes: [
       'Status bands: Healthy (>= 80), Warning (60–79.9), Degrading (30–59.9), Critical (< 30).',
+      'Missing model outputs are never replaced with 0; available weights are renormalized and partialModelAvailability is returned.',
     ],
   },
   {

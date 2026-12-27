@@ -24,7 +24,11 @@ import joblib
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
-# Disable GPU/verbose logs from TensorFlow/Keras
+from app.services.health_fusion import (
+    DEFAULT_HEALTH_FUSION_CONFIG,
+    classify_health_status,
+    compute_tri_signal_health_score,
+)
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
 os.environ["KERAS_BACKEND"] = "torch"
 try:
@@ -217,13 +221,22 @@ patch_xgboost()
 
 
 def _classify_health_status(health_score: float) -> str:
-    if health_score >= 80.0:
-        return "Healthy"
-    if health_score >= 60.0:
-        return "Warning"
-    if health_score >= 30.0:
-        return "Degrading"
-    return "Critical"
+    return classify_health_status(health_score)
+
+
+def _pad_history_records(
+    current_telemetry: dict,
+    history: list[dict] | None = None,
+    sequence_length: int = 20,
+) -> list[dict]:
+    """Builds a deterministic sequence of at least `sequence_length` records without random jitter."""
+    records: list[dict] = []
+    if history:
+        records.extend(history)
+    records.append(current_telemetry)
+    while len(records) < sequence_length:
+        records.insert(0, dict(records[0]))
+    return records
 
 
 def _opt_float(mapping: dict | None, *keys: str, decimals: int = 4) -> float | None:
@@ -397,16 +410,7 @@ class RoboticArmMLService:
         if not self.loaded:
             raise RuntimeError("Robotic arm ML models are not loaded.")
 
-        records = []
-        if history:
-            records.extend(history)
-        records.append(current_telemetry)
-
-        while len(records) < 20:
-            jittered = dict(records[0])
-            jittered["vibration_rms"] = jittered.get("vibration_rms", 1.4) + np.random.normal(0, 0.02)
-            jittered["temperature_motor"] = jittered.get("temperature_motor", 48.0) + np.random.normal(0, 0.1)
-            records.insert(0, jittered)
+        records = _pad_history_records(current_telemetry, history=history, sequence_length=20)
 
         df = pd.DataFrame(records)
         for col in BASE_FEATURES:
@@ -426,86 +430,95 @@ class RoboticArmMLService:
         latest_X = X_df.iloc[-1:].copy()
 
         # Signal 1: XGBoost
-        xgb_prob = float(self.xgb_model.predict_proba(latest_X)[0, 1])
-        xgb_risk = float(xgb_prob * 100.0)
+        xgb_prob = float(self.xgb_model.predict_proba(latest_X)[0, 1]) if self.xgb_model is not None else None
+        xgb_risk = float(xgb_prob * 100.0) if xgb_prob is not None else None
 
         # Signal 2: Isolation Forest
-        X_iso_scaled = self.iso_scaler.transform(latest_X)
-        raw_score = float(-self.iso_model.decision_function(X_iso_scaled)[0])
-        score_min = float(self.metadata.get("score_min", -0.0974))
-        score_max = float(self.metadata.get("score_max", 0.3105))
-        denom = max(1e-5, score_max - score_min)
-        anomaly_risk = float(np.clip(((raw_score - score_min) / denom) * 100.0, 0.0, 100.0))
+        anomaly_risk = None
+        if self.iso_model is not None and self.iso_scaler is not None:
+            X_iso_scaled = self.iso_scaler.transform(latest_X)
+            raw_score = float(-self.iso_model.decision_function(X_iso_scaled)[0])
+            score_min = float(self.metadata.get("score_min", -0.0974))
+            score_max = float(self.metadata.get("score_max", 0.3105))
+            denom = max(1e-5, score_max - score_min)
+            anomaly_risk = float(np.clip(((raw_score - score_min) / denom) * 100.0, 0.0, 100.0))
 
         # Signal 3: LSTM (20 time-steps)
-        X_lstm_scaled = self.lstm_scaler.transform(X_df.iloc[-20:])
-        if getattr(self, "is_keras_lstm", False):
-            lstm_prob = float(self.lstm_model.predict(np.expand_dims(X_lstm_scaled, 0), verbose=0)[0, 0])
-        else:
-            import torch
-            seq_tensor = torch.from_numpy(np.ascontiguousarray([X_lstm_scaled], dtype=np.float32))
-            with torch.no_grad():
-                lstm_prob = float(self.lstm_model(seq_tensor).numpy().ravel()[0])
+        lstm_prob = None
+        if self.lstm_model is not None and self.lstm_scaler is not None:
+            X_lstm_scaled = self.lstm_scaler.transform(X_df.iloc[-20:])
+            if getattr(self, "is_keras_lstm", False):
+                lstm_prob = float(self.lstm_model.predict(np.expand_dims(X_lstm_scaled, 0), verbose=0)[0, 0])
+            else:
+                import torch
+                seq_tensor = torch.from_numpy(np.ascontiguousarray([X_lstm_scaled], dtype=np.float32))
+                with torch.no_grad():
+                    lstm_prob = float(self.lstm_model(seq_tensor).numpy().ravel()[0])
 
-        # Composite Health Score
-        health_score = float(np.clip(100.0 - (0.60 * xgb_risk) - (0.40 * anomaly_risk), 0.0, 100.0))
+        # Standardized Tri-Signal Multi-Fusion Health Score (70:20:10 with partial renormalization)
+        fusion = compute_tri_signal_health_score(
+            xgb_prob=xgb_prob,
+            lstm_score=lstm_prob,
+            isolation_risk=anomaly_risk,
+            isolation_is_percent=True,
+        )
+        health_score = fusion["healthScore"]
+        health_status = fusion["healthStatus"]
 
         xgb_thresh = float(self.metadata.get("xgb_threshold", 0.32))
         lstm_thresh = float(self.metadata.get("lstm_threshold", 0.74))
         anomaly_thresh = float(self.metadata.get("anomaly_threshold", 70.0))
 
-        anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
-        temporal_warning = bool(lstm_prob >= lstm_thresh)
+        anomaly_warning = bool(anomaly_risk is not None and anomaly_risk >= anomaly_thresh)
+        temporal_warning = bool(lstm_prob is not None and lstm_prob >= lstm_thresh)
 
-        if xgb_prob >= 0.45:
+        if xgb_prob is not None and xgb_prob >= 0.45:
             predicted_failure = 1
             decision_rule = "Direct XGBoost High Probability (>= 0.45)"
-        elif (xgb_prob >= xgb_thresh) and (anomaly_risk >= 50.0 or temporal_warning):
+        elif (xgb_prob is not None and xgb_prob >= xgb_thresh) and (
+            (anomaly_risk is not None and anomaly_risk >= 50.0) or temporal_warning
+        ):
             predicted_failure = 1
             decision_rule = "Gated Failure: XGBoost >= Threshold AND (Anomaly >= 50% OR Temporal Warning)"
         else:
             predicted_failure = 0
             decision_rule = "Normal Operating Boundary"
 
-        if health_score >= 80.0:
-            health_status = "Healthy"
-        elif health_score >= 60.0:
-            health_status = "Warning"
-        elif health_score >= 30.0:
-            health_status = "Degrading"
-        else:
-            health_status = "Critical"
-
         return {
-            "healthScore": round(health_score, 1),
+            "healthScore": health_score,
             "healthStatus": health_status,
             "predictedFailure": predicted_failure,
             "decisionRule": decision_rule,
             "anomalyWarning": anomaly_warning,
             "temporalWarning": temporal_warning,
+            "partialModelAvailability": fusion["partialModelAvailability"],
+            "availableSignals": fusion["availableSignals"],
+            "missingSignals": fusion["missingSignals"],
+            "effectiveWeights": fusion["effectiveWeights"],
             "signals": {
                 "xgboost": {
-                    "probability": round(xgb_prob, 4),
-                    "riskScore": round(xgb_risk, 1),
+                    "probability": round(xgb_prob, 4) if xgb_prob is not None else None,
+                    "riskScore": round(xgb_risk, 1) if xgb_risk is not None else None,
                     "threshold": round(xgb_thresh, 2),
-                    "triggered": bool(xgb_prob >= xgb_thresh),
+                    "triggered": bool(xgb_prob is not None and xgb_prob >= xgb_thresh),
                 },
                 "isolationForest": {
-                    "anomalyRisk": round(anomaly_risk, 1),
+                    "anomalyRisk": round(anomaly_risk, 1) if anomaly_risk is not None else None,
                     "threshold": round(anomaly_thresh, 1),
                     "triggered": anomaly_warning,
                 },
                 "lstm": {
-                    "probability": round(lstm_prob, 4),
+                    "probability": round(lstm_prob, 4) if lstm_prob is not None else None,
                     "threshold": round(lstm_thresh, 2),
                     "triggered": temporal_warning,
-                }
+                },
             },
-            "formula": "100 - (0.60 * xgb_risk) - (0.40 * anomaly_risk)",
+            "formula": fusion["formula"],
             "modelMetadata": {
                 "system": "Robotic Arm Multi-Signal Model",
+                "weights": DEFAULT_HEALTH_FUSION_CONFIG.as_dict(),
                 **_extract_evaluation_metadata(self.metadata.get("test_metrics")),
-            }
+            },
         }
 
     def predict_batch(self, df: pd.DataFrame) -> list[dict]:
@@ -556,7 +569,13 @@ class RoboticArmMLService:
             xgb_risk = float(xgb_prob * 100.0)
             anomaly_risk = float(anomaly_risks[i])
             lstm_prob = float(lstm_probs[i])
-            health_score = float(np.clip(100.0 - (0.60 * xgb_risk) - (0.40 * anomaly_risk), 0.0, 100.0))
+            fusion = compute_tri_signal_health_score(
+                xgb_prob=xgb_prob,
+                lstm_score=lstm_prob,
+                isolation_risk=anomaly_risk,
+                isolation_is_percent=True,
+            )
+            health_score = fusion["healthScore"]
             anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
             temporal_warning = bool(lstm_prob >= lstm_thresh)
 
@@ -571,13 +590,18 @@ class RoboticArmMLService:
                 decision_rule = "Normal Operating Boundary"
 
             results.append({
-                "healthScore": round(health_score, 1),
-                "healthStatus": _classify_health_status(health_score),
+                "healthScore": health_score,
+                "healthStatus": fusion["healthStatus"],
                 "predictedFailure": predicted_failure,
                 "probability": round(xgb_prob, 4),
                 "decisionRule": decision_rule,
                 "anomalyWarning": anomaly_warning,
                 "temporalWarning": temporal_warning,
+                "partialModelAvailability": fusion["partialModelAvailability"],
+                "availableSignals": fusion["availableSignals"],
+                "missingSignals": fusion["missingSignals"],
+                "effectiveWeights": fusion["effectiveWeights"],
+                "formula": fusion["formula"],
                 "signals": {
                     "xgboost": {
                         "probability": round(xgb_prob, 4),
@@ -598,6 +622,7 @@ class RoboticArmMLService:
                 },
                 "modelMetadata": {
                     "system": "Robotic Arm Multi-Signal Model",
+                    "weights": DEFAULT_HEALTH_FUSION_CONFIG.as_dict(),
                     **_extract_evaluation_metadata(self.metadata.get("test_metrics")),
                 },
             })
@@ -690,7 +715,13 @@ class CNCMachineMLService:
             xgb_risk = float(xgb_prob * 100.0)
             anomaly_risk = float(anomaly_risks[i])
             lstm_prob = float(lstm_probs[i])
-            health_score = float(np.clip(100.0 - (0.60 * xgb_risk) - (0.40 * anomaly_risk), 0.0, 100.0))
+            fusion = compute_tri_signal_health_score(
+                xgb_prob=xgb_prob,
+                lstm_score=lstm_prob,
+                isolation_risk=anomaly_risk,
+                isolation_is_percent=True,
+            )
+            health_score = fusion["healthScore"]
 
             anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
             temporal_warning = bool(lstm_prob >= lstm_thresh)
@@ -706,13 +737,17 @@ class CNCMachineMLService:
                 decision_rule = "Normal Operating Boundary"
 
             results.append({
-                "healthScore": round(health_score, 1),
-                "healthStatus": _classify_health_status(health_score),
+                "healthScore": health_score,
+                "healthStatus": fusion["healthStatus"],
                 "predictedFailure": predicted_failure,
                 "probability": round(xgb_prob, 4),
                 "decisionRule": decision_rule,
                 "anomalyWarning": anomaly_warning,
                 "temporalWarning": temporal_warning,
+                "partialModelAvailability": fusion["partialModelAvailability"],
+                "availableSignals": fusion["availableSignals"],
+                "missingSignals": fusion["missingSignals"],
+                "effectiveWeights": fusion["effectiveWeights"],
                 "signals": {
                     "xgboost": {
                         "probability": round(xgb_prob, 4),
@@ -731,9 +766,10 @@ class CNCMachineMLService:
                         "triggered": temporal_warning,
                     }
                 },
-                "formula": "100 - (0.60 * xgb_risk) - (0.40 * anomaly_risk)",
+                "formula": fusion["formula"],
                 "modelMetadata": {
                     "system": "CNC Complete System Bundle",
+                    "weights": DEFAULT_HEALTH_FUSION_CONFIG.as_dict(),
                     "sequenceLength": seq_len,
                     "xgbThreshold": xgb_thresh,
                     "lstmThreshold": lstm_thresh,
@@ -746,17 +782,7 @@ class CNCMachineMLService:
         if not self.loaded:
             raise RuntimeError("CNC Machine ML models are not loaded.")
 
-        records = []
-        if history:
-            records.extend(history)
-        records.append(current_telemetry)
-
-        while len(records) < 20:
-            jittered = dict(records[0])
-            jittered["vibration_rms"] = jittered.get("vibration_rms", 1.4) + np.random.normal(0, 0.02)
-            jittered["temperature_motor"] = jittered.get("temperature_motor", 48.0) + np.random.normal(0, 0.1)
-            records.insert(0, jittered)
-
+        records = _pad_history_records(current_telemetry, history=history, sequence_length=20)
         X_all = self._preprocess_dataframe(pd.DataFrame(records))
         return self._score_preprocessed(X_all.iloc[-20:])[-1]
 
@@ -831,9 +857,6 @@ class CompressorMLService:
         sequences = _build_lstm_sequences(X_lstm_scaled, sequence_length=seq_len)
         lstm_probs = self.bundle["lstm_model"].predict(sequences, verbose=0).ravel()
 
-        xgb_w = float(self.bundle.get("xgb_weight", 0.60))
-        lstm_w = float(self.bundle.get("lstm_weight", 0.30))
-        iso_w = float(self.bundle.get("isolation_weight", 0.10))
         threshold = float(self.bundle.get("threshold", 0.56))
         anomaly_thresh = 70.0
         temporal_thresh = 0.60
@@ -845,8 +868,14 @@ class CompressorMLService:
             anomaly_risk = float(anomaly_risks[i])
             lstm_prob = float(lstm_probs[i])
 
-            composite_risk = (xgb_w * xgb_prob) + (lstm_w * lstm_prob) + (iso_w * (anomaly_risk / 100.0))
-            health_score = float(np.clip(100.0 - (composite_risk * 100.0), 0.0, 100.0))
+            fusion = compute_tri_signal_health_score(
+                xgb_prob=xgb_prob,
+                lstm_score=lstm_prob,
+                isolation_risk=anomaly_risk,
+                isolation_is_percent=True,
+            )
+            health_score = fusion["healthScore"]
+            composite_risk = float(fusion["compositeRisk"] if fusion["compositeRisk"] is not None else xgb_prob)
 
             anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
             temporal_warning = bool(lstm_prob >= temporal_thresh)
@@ -862,13 +891,17 @@ class CompressorMLService:
                 decision_rule = "Normal Operating Boundary"
 
             results.append({
-                "healthScore": round(health_score, 1),
-                "healthStatus": _classify_health_status(health_score),
+                "healthScore": health_score,
+                "healthStatus": fusion["healthStatus"],
                 "predictedFailure": predicted_failure,
                 "probability": round(float(np.clip(composite_risk, 0.0, 1.0)), 4),
                 "decisionRule": decision_rule,
                 "anomalyWarning": anomaly_warning,
                 "temporalWarning": temporal_warning,
+                "partialModelAvailability": fusion["partialModelAvailability"],
+                "availableSignals": fusion["availableSignals"],
+                "missingSignals": fusion["missingSignals"],
+                "effectiveWeights": fusion["effectiveWeights"],
                 "signals": {
                     "xgboost": {
                         "probability": round(xgb_prob, 4),
@@ -887,10 +920,10 @@ class CompressorMLService:
                         "triggered": temporal_warning,
                     }
                 },
-                "formula": f"100 - (100 * ({xgb_w:.2f}×XGB + {lstm_w:.2f}×LSTM + {iso_w:.2f}×Iso))",
+                "formula": fusion["formula"],
                 "modelMetadata": {
                     "system": "Industrial Compressor Tri-Signal Model",
-                    "weights": {"xgb": xgb_w, "lstm": lstm_w, "isolation": iso_w},
+                    "weights": DEFAULT_HEALTH_FUSION_CONFIG.as_dict(),
                     "threshold": threshold,
                     **_extract_evaluation_metadata(self.bundle),
                 }
@@ -901,17 +934,7 @@ class CompressorMLService:
         if not self.loaded:
             raise RuntimeError("Compressor ML models are not loaded.")
 
-        records = []
-        if history:
-            records.extend(history)
-        records.append(current_telemetry)
-
-        while len(records) < 20:
-            jittered = dict(records[0])
-            jittered["vibration_rms"] = jittered.get("vibration_rms", 1.4) + np.random.normal(0, 0.02)
-            jittered["temperature_motor"] = jittered.get("temperature_motor", 48.0) + np.random.normal(0, 0.1)
-            records.insert(0, jittered)
-
+        records = _pad_history_records(current_telemetry, history=history, sequence_length=20)
         X_all = self._preprocess_dataframe(pd.DataFrame(records))
         return self._score_preprocessed(X_all.iloc[-20:])[-1]
 
@@ -1007,9 +1030,6 @@ class PumpMLService:
         sequences = _build_lstm_sequences(X_lstm_scaled, sequence_length=seq_len)
         lstm_probs = self.lstm_model.predict(sequences, verbose=0).ravel()
 
-        xgb_w = float(self.bundle.get("xgb_weight", 0.75))
-        lstm_w = float(self.bundle.get("lstm_weight", 0.15))
-        iso_w = float(self.bundle.get("isolation_weight", 0.10))
         threshold = float(self.bundle.get("threshold", 0.57))
         anomaly_thresh = 70.0
         temporal_thresh = 0.60
@@ -1021,8 +1041,14 @@ class PumpMLService:
             anomaly_risk = float(anomaly_risks[i])
             lstm_prob = float(lstm_probs[i])
 
-            composite_risk = (xgb_w * xgb_prob) + (lstm_w * lstm_prob) + (iso_w * (anomaly_risk / 100.0))
-            health_score = float(np.clip(100.0 - (composite_risk * 100.0), 0.0, 100.0))
+            fusion = compute_tri_signal_health_score(
+                xgb_prob=xgb_prob,
+                lstm_score=lstm_prob,
+                isolation_risk=anomaly_risk,
+                isolation_is_percent=True,
+            )
+            health_score = fusion["healthScore"]
+            composite_risk = float(fusion["compositeRisk"] if fusion["compositeRisk"] is not None else xgb_prob)
 
             anomaly_warning = bool(anomaly_risk >= anomaly_thresh)
             temporal_warning = bool(lstm_prob >= temporal_thresh)
@@ -1038,13 +1064,17 @@ class PumpMLService:
                 decision_rule = "Normal Operating Boundary"
 
             results.append({
-                "healthScore": round(health_score, 1),
-                "healthStatus": _classify_health_status(health_score),
+                "healthScore": health_score,
+                "healthStatus": fusion["healthStatus"],
                 "predictedFailure": predicted_failure,
                 "probability": round(float(np.clip(composite_risk, 0.0, 1.0)), 4),
                 "decisionRule": decision_rule,
                 "anomalyWarning": anomaly_warning,
                 "temporalWarning": temporal_warning,
+                "partialModelAvailability": fusion["partialModelAvailability"],
+                "availableSignals": fusion["availableSignals"],
+                "missingSignals": fusion["missingSignals"],
+                "effectiveWeights": fusion["effectiveWeights"],
                 "signals": {
                     "xgboost": {
                         "probability": round(xgb_prob, 4),
@@ -1063,10 +1093,10 @@ class PumpMLService:
                         "triggered": temporal_warning,
                     }
                 },
-                "formula": f"100 - (100 * ({xgb_w:.2f}×XGB + {lstm_w:.2f}×LSTM + {iso_w:.2f}×Iso))",
+                "formula": fusion["formula"],
                 "modelMetadata": {
                     "system": "Centrifugal Pump Tri-Signal Model",
-                    "weights": {"xgb": xgb_w, "lstm": lstm_w, "isolation": iso_w},
+                    "weights": DEFAULT_HEALTH_FUSION_CONFIG.as_dict(),
                     "threshold": threshold,
                     **_extract_evaluation_metadata(self.bundle),
                 }
@@ -1077,17 +1107,7 @@ class PumpMLService:
         if not self.loaded:
             raise RuntimeError("Pump ML models are not loaded.")
 
-        records = []
-        if history:
-            records.extend(history)
-        records.append(current_telemetry)
-
-        while len(records) < 20:
-            jittered = dict(records[0])
-            jittered["vibration_rms"] = jittered.get("vibration_rms", 1.4) + float(np.random.normal(0, 0.02))
-            jittered["temperature_motor"] = jittered.get("temperature_motor", 48.0) + float(np.random.normal(0, 0.1))
-            records.insert(0, jittered)
-
+        records = _pad_history_records(current_telemetry, history=history, sequence_length=20)
         X_all = self._preprocess_dataframe(pd.DataFrame(records))
         return self._score_preprocessed(X_all.iloc[-20:])[-1]
 
